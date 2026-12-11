@@ -1,5 +1,7 @@
 import Foundation
 import RealityKit
+import Combine
+import UIKit
 
 struct LocalModelComponent: Component { let instanceID: UUID; let catalogAssetID: String; let assetFileName: String }
 
@@ -19,5 +21,74 @@ final class ScenePersistenceHelper {
         }.sorted { $0.id.uuidString < $1.id.uuidString }
         return SavedWorld(id:UUID(),name:"Saved World",createdAt:now,updatedAt:now,placedAssets:assets,thumbnailFileName:nil,gridConfiguration:worldManager.gridConfiguration)
     }
-    static func saveWorld(using worldManager: WorldManager) { if let world=makeWorld(from:worldManager) { worldManager.save(world) } }
+    @discardableResult
+    static func saveWorld(using worldManager: WorldManager,
+                          write: ((SavedWorld) -> Result<Void, Error>)? = nil) -> Result<Void, Error> {
+        guard let world = makeWorld(from: worldManager) else { return .failure(WorldSaveError.noActiveWorld) }
+        return write?(world) ?? worldManager.save(world)
+    }
+}
+
+private enum WorldSaveError: Error { case noActiveWorld }
+
+enum WorldSaveFeedback: Equatable {
+    case success(UUID)
+    case failure(UUID)
+
+    var title: String {
+        switch self {
+        case .success: return "World saved!"
+        case .failure: return "Couldn’t save your world."
+        }
+    }
+    var message: String {
+        switch self {
+        case .success: return "Your little world is ready to explore again."
+        case .failure: return "Nothing in the scene was changed. Please try saving again."
+        }
+    }
+}
+
+/// UI state lives above the scene controls, independently of any save presentation.
+@MainActor
+final class WorldSaveConfirmation: ObservableObject {
+    @Published private(set) var feedback: WorldSaveFeedback?
+    @Published private(set) var isSaving = false
+    private var dismissal: Task<Void, Never>?
+    private let announce: (String) -> Void
+
+    init(announce: @escaping (String) -> Void = {
+        UIAccessibility.post(notification: .announcement, argument: $0)
+    }) { self.announce = announce }
+
+    deinit { dismissal?.cancel() }
+
+    func save(using manager: WorldManager, write: ((SavedWorld) -> Result<Void, Error>)? = nil) {
+        guard !isSaving else { return }
+        isSaving = true
+        defer { isSaving = false }
+        dismissal?.cancel()
+        dismissal = nil
+        feedback = nil
+        let attemptID = UUID()
+        // The existing write is synchronous. Only its completed result can publish feedback.
+        let result = ScenePersistenceHelper.saveWorld(using: manager, write: write)
+        switch result {
+        case .success:
+            feedback = .success(attemptID)
+            dismissal = Task { [weak self] in
+                do { try await Task.sleep(nanoseconds: 3_000_000_000) }
+                catch { return }
+                self?.dismissSuccess(attemptID: attemptID)
+            }
+        case .failure:
+            feedback = .failure(attemptID)
+        }
+        if let feedback { announce(feedback.title + " " + feedback.message) }
+    }
+
+    func dismissSuccess(attemptID: UUID) {
+        guard feedback == .success(attemptID) else { return }
+        feedback = nil
+    }
 }

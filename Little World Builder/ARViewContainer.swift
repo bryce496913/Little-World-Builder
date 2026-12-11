@@ -49,7 +49,6 @@ struct ARViewContainer: UIViewRepresentable {
         if sceneManager.shouldPlacePendingWorld, let world=worldManager.pendingWorldForPlacement, let matrix=arView.nativePlacementManager.latestPlacementTransform {
             sceneManager.shouldPlacePendingWorld=false; place(world,at:matrix,in:arView)
         }
-        if sceneManager.shouldSaveSceneToFilesystem { ScenePersistenceHelper.saveWorld(using:worldManager); sceneManager.shouldSaveSceneToFilesystem=false }
     }
 
     private func updateGridPreview(in arView: CustomARView) {
@@ -215,7 +214,6 @@ final class SceneManager: ObservableObject {
     @Published var isPersistenceAvailable=false
     weak var arView:CustomARView?
     var activeAnchor:AnchorEntity? { didSet { isPersistenceAvailable = activeAnchor != nil } }
-    var shouldSaveSceneToFilesystem=false
     var shouldPlacePendingWorld=false
     func clearCurrentScene() { activeAnchor?.removeFromParent(); activeAnchor=nil }
 }
