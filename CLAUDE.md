@@ -4,6 +4,8 @@ Read root `AGENTS.md` first. It is the single source of shared project context, 
 
 ## Blender work
 
+- Follow `Docs/BlenderAnimationWorkflow.md` for the repeatable source → rig → clip → export → check recipe. The crab pilot and its handoff are in `Animation/crabs/`.
+
 - Own editable Blender sources, model cleanup, materials, rigs, animation clips, runtime exports, and a short preview. Codex owns the app and final integration; Bryce approves the look and tests the first asset on iPhone.
 - Locate the original editable source with Bryce before working. No tracked `.blend` sources or Blender exporter scripts were found during setup. `3MF/USDZ/` contains exports, and `App Ready USDZ/` is the live packaged library, not an agreed Blender working directory. If the source lives outside Git, record its exact agreed location and how Codex/Bryce receive it.
 - Work on an asset branch or agreed handoff location, separate from Codex's app branch. Do not edit Swift, Xcode configuration, manifest registration, or live app binaries as an incidental part of Blender work. Coordinate shared files before editing.
