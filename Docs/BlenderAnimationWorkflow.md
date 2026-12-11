@@ -72,3 +72,18 @@ Or use the Blender app: `blender --background --python Scripts/blender/build_cra
 | Weights | Claw = smoothstep(0.55 → 0.80 mm along facing) for that crab's verts within ±0.62 mm sideways; everything else 100% `root` |
 | Keys (claw XYZ Euler, deg) | f0 (0, 0, 0) · f18 (7, 0, 3) · f30 (2, 0, 0) · f42 (5, 0, −2.5) · f60 (0, 0, 0); X lifts the pincer up, Z turns it |
 | Result | 43 verts move (indices 622–685), peak 0.117 mm; eyes and other crabs never move; lowest Z −0.2297 mm on every frame |
+
+## Water tiles (water idle pass)
+
+Handoff and per-asset status: `Animation/water/README.md`. Scripts: `Scripts/blender/build_water_idle.py`, `check_water_idle_export.py`, `check_water_import_fidelity.py`, `render_water_idle_preview.py`, `render_calm_shader_reference.py`.
+
+- **Gate first:** run `check_water_import_fidelity.py` on all tiles. Then pilot one tile, and batch only after Codex confirms the pilot plays through the app's RealityKit path.
+- **Motion (travelling wave, chosen by Bryce):** one new low-poly crest per tile rises from nothing at one side, peaks mid-tile and fades by the far side. It is carried by a `wave` joint (translation + uniform scale = sin(π·t), ~0 at both ends), so the loop restarts while it is invisible. Everything shipped is weighted 100% to a static `root` joint and never moves. A circling "drift" of existing detail pieces was tried and rejected as unrealistic.
+- **Do not animate small scale changes:** UsdSkel stores joint scales as half floats, so subtle scale curves export stepped. The wave's full 0 → 1 growth is fine.
+- **Test playback in Quick Look** (Finder: select, press Space). Xcode's USDZ viewer does not play animation.
+- **A tile with no detail geometry** (calm) is not animated in Blender. It gets an app-side normal-shimmer shader instead, with a Blender visual reference.
+- **Opacity:** Blender's USD importer turns `opacity` into Transmission (1 − opacity) and the exporter turns it back. Compare effective opacity, and treat Blender previews as approximate transparency.
+- **Import quirk:** a root Xform with a single mesh child is merged into that mesh on import (calm tile).
+- **Preview:** the animated tile, an adjacent duplicate and an island at in-app relative size (largest dimension = 0.18 m × max footprint cells).
+
+Pilot settings (`shallow_lagoon_ripples`, v3): Blender 5.3.1 (`bpy`), usd-core 26.11; 24 fps, 144 frames (6 s). Crest 8 (across travel) × 22 (along crest) × 0.8 high, 9 × 13 vertices, cos² profile across, cos^1.5 taper along, flat bottom 0.01 below the slab top (Y 0.5), faceted, existing ripple material. The path runs along +X from −13 to +13 through the centre; scale = max(0.001, sin(π·f/144)). Export: `convert_orientation=True`, up Y, forward −Z, other options as for the crab.

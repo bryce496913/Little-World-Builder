@@ -100,6 +100,19 @@ final class Model: ObservableObject, Identifiable {
         return clone
     }
 
+    /// Loops every animation bundled with a placed asset (for example the water idles). Assets
+    /// without animations are unaffected. Call after the entity is attached to the scene; removing
+    /// the entity from the scene stops its playback. Each placed clone plays independently.
+    static func startBundledAnimations(on entity: Entity) {
+        let animations = entity.availableAnimations
+#if DEBUG
+        print("Animation: \(entity.name) has \(animations.count) bundled clip(s)")
+#endif
+        for animation in animations {
+            entity.playAnimation(animation.repeat(), transitionDuration: 0, startsPaused: false)
+        }
+    }
+
     func applyCatalogTransform(to entity: ModelEntity) {
         entity.orientation *= simd_quatf(angle: rotationXDegrees * .pi / 180, axis: [1, 0, 0])
     }
