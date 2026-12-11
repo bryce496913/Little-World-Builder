@@ -72,3 +72,18 @@ Or use the Blender app: `blender --background --python Scripts/blender/build_cra
 | Weights | Claw = smoothstep(0.55 → 0.80 mm along facing) for that crab's verts within ±0.62 mm sideways; everything else 100% `root` |
 | Keys (claw XYZ Euler, deg) | f0 (0, 0, 0) · f18 (7, 0, 3) · f30 (2, 0, 0) · f42 (5, 0, −2.5) · f60 (0, 0, 0); X lifts the pincer up, Z turns it |
 | Result | 43 verts move (indices 622–685), peak 0.117 mm; eyes and other crabs never move; lowest Z −0.2297 mm on every frame |
+
+## Water tiles (water idle pass)
+
+Handoff and per-asset status: `Animation/water/README.md`. Scripts: `Scripts/blender/build_water_idle.py`, `check_water_idle_export.py`, `check_water_import_fidelity.py`, `render_water_idle_preview.py`, `render_calm_shader_reference.py`.
+
+- **Gate first:** run `check_water_import_fidelity.py` on all tiles. Then pilot one tile, and batch only after Codex confirms the pilot plays through the app's RealityKit path.
+- **What may move:** only detail pieces (ripples, foam, bubbles, streaks). The base slab (footprint, rim, waterline, thickness) and any raised surface layer are weighted 100% to the static `root` joint. Foam or caps that sit on a wave share that wave's joint.
+- **How it moves:** horizontal **translation** on a small circle (exact sine keys on every frame, so frame N == frame 0 == shipped), with neighbouring pieces turning opposite ways. Height never changes. Calm tiles get the smallest drift, choppy ones a bit more.
+- **Do not animate scale:** UsdSkel stores joint scales as half floats, and subtle scale curves export stepped and held.
+- **A tile with no detail geometry** (calm) is not animated in Blender. It gets an app-side normal-shimmer shader instead, with a Blender visual reference.
+- **Opacity:** Blender's USD importer turns `opacity` into Transmission (1 − opacity) and the exporter turns it back. Compare effective opacity, and treat Blender previews as approximate transparency.
+- **Import quirk:** a root Xform with a single mesh child is merged into that mesh on import (calm tile).
+- **Preview:** the animated tile, an adjacent duplicate and an island at in-app relative size (largest dimension = 0.18 m × max footprint cells).
+
+Pilot settings (`shallow_lagoon_ripples`): Blender 5.3.1 (`bpy`), usd-core 26.11; 24 fps, 144 frames (6 s); joints `root`, `detail_0` (fused ripple pair, centre (−0.46, 0.5, 0.56)), `detail_1` (small ripple, (7, 0.5, −6)), using bbox centre on the piece's base; drift radius 0.3 file units, offset = r·(cos θ − 1, 0, ±sin θ); export `convert_orientation=True`, up Y, forward −Z, other options as for the crab.
