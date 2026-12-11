@@ -17,7 +17,9 @@ Bryce chose Codex's animated exports. Each file below was checked by Claude befo
 | `boiling_magical_springs` | `App Ready USDZ/boiling_magical_springs.usdz` (313,814 B) | `boiling_magical_springs_idle`, 0–192 = 8 s | Footprint 32 × 32 kept; max height 5.16 (shipped 5.88) | **Installed**: awaiting build + iPhone check |
 | `choppy_storm_seas` | not installed | `choppy_storm_seas_rolling_idle`, 6 s | **Whitecaps leave the tile**: 24 of 90 whitecap vertices are outside the rim at frame 0 (x up to 26.4) and sweep x −27…+30 during the loop. The app would size the tile by 42.4 instead of 32 (≈ 24% smaller in-app) and caps would float over neighbouring tiles | **Blocked**: needs a Codex fix (keep caps inside the rim) |
 | `gentle_water_wave` | not installed | `water_wave_idle`, 6 s | Valid, but no catalog asset of this name; root prim `WaterWave`, 0.32 units across (others are 32) | **Blocked**: confirm which tile it replaces (or add as a new asset with a thumbnail) |
-| `shallow_lagoon_ripples`, `swampy_green_bubbling_water`, `turquoise_river` | shipped static files | none | n/a | **Waiting** for Codex files |
+| `shallow_lagoon_ripples` | `App Ready USDZ/shallow_lagoon_ripples.usdz` (396,282 B) | `shallow_lagoon_ripples_idle`, 0–336 = 14 s | Footprint 32 × 32 kept; max height 0.69 (shipped 0.70). Supersedes Claude's Blender pilot in `Animation/water/shallow_lagoon_ripples/` (kept for reference only) | **Installed**: awaiting build + iPhone check |
+| `swampy_green_bubbling_water` | `App Ready USDZ/swampy_green_bubbling_water.usdz` (502,618 B) | `swampy_green_bubbling_water_idle`, 0–288 = 12 s | Footprint 32 × 32 kept; same under-surface depth as shipped (−0.848); max height 2.68 (shipped 2.85) | **Installed**: awaiting build + iPhone check |
+| `turquoise_river` | shipped static file | none | n/a | **Waiting** for a Codex file |
 
 Thumbnails were not regenerated. Calm and high-tide now look different at rest (taller swell), so Bryce may want new thumbnails.
 
