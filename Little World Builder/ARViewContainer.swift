@@ -150,6 +150,7 @@ struct ARViewContainer: UIViewRepresentable {
         clone.name="placed-\(UUID().uuidString)"
         root.addChild(clone)
         configure(clone,model:model,in:arView); worldManager.register(clone,model:model)
+        Model.startBundledAnimations(on: clone)
 #if DEBUG
         solution.heightDiagnostics?.log(solution: solution,
                                         preparedMinimumY: model.preparedPlacementGeometry()?.normalizedBounds.min.y,
@@ -197,6 +198,8 @@ struct ARViewContainer: UIViewRepresentable {
             } else { arView.gridVisuals.hideGrid() }
             for (entity,model,saved) in restored {
                 self.worldManager.register(entity,model:model,instanceID:saved.id,displayName:saved.displayName,category:saved.category)
+                // Restored clones start playing only now, once their anchor is in the scene.
+                Model.startBundledAnimations(on: entity)
 #if DEBUG
                 print("RESTORE \(saved.catalogAssetID) \(saved.id)\nsaved y: \(saved.localTransform.position.y)\napplied y: \(entity.transform.translation.y)\nfinal root-local y: \(entity.position(relativeTo: root).y)")
 #endif

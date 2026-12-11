@@ -6,6 +6,21 @@ Blender asset-side pass for every current water model. Recipe and settings: `Doc
 
 **Testing note (Bryce):** the candidate animates in macOS **Quick Look** (select the file in Finder, press Space). Double-clicking opens Xcode's USDZ viewer, which does **not** play animations, so a still model there is not a failure.
 
+## Codex-authored animated tiles (current direction)
+
+Bryce chose Codex's animated exports. Each file below was checked by Claude before install: real USDZ (not an LFS pointer), USD validators clean, skinned bounds evaluated on every 4th frame against the shipped tile, clip present. Installed files **replace the shipped USDZ under the same filename**, so manifest entries, thumbnails and saved worlds are unchanged. The app now loops bundled clips on placed and restored instances (`Model.startBundledAnimations`).
+
+| Asset ID | File (SHA-256, size) | Clip | Check result | Status |
+| --- | --- | --- | --- | --- |
+| `calm_low_level_water` | `App Ready USDZ/calm_low_level_water.usdz` (343,853 B) | `calm_low_level_water_wave_idle`, 0–144 @ 24 fps = 6 s | Footprint 32 × 32, origin and Y-up match; frame-0 bounds == shipped (Y 0–1); wave peaks at Y 4.51 | **Installed**: awaiting build + iPhone check |
+| `high_tide_ocean_swell` | `App Ready USDZ/high_tide_ocean_swell.usdz` (524,920 B) | `high_tide_ocean_swell_idle`, 0–288 = 12 s | Footprint 32 × 32 kept; rest height 7.36 (shipped 6.0), max 7.70 | **Installed**: awaiting build + iPhone check |
+| `boiling_magical_springs` | `App Ready USDZ/boiling_magical_springs.usdz` (313,814 B) | `boiling_magical_springs_idle`, 0–192 = 8 s | Footprint 32 × 32 kept; max height 5.16 (shipped 5.88) | **Installed**: awaiting build + iPhone check |
+| `choppy_storm_seas` | not installed | `choppy_storm_seas_rolling_idle`, 6 s | **Whitecaps leave the tile**: 24 of 90 whitecap vertices are outside the rim at frame 0 (x up to 26.4) and sweep x −27…+30 during the loop. The app would size the tile by 42.4 instead of 32 (≈ 24% smaller in-app) and caps would float over neighbouring tiles | **Blocked**: needs a Codex fix (keep caps inside the rim) |
+| `gentle_water_wave` | not installed | `water_wave_idle`, 6 s | Valid, but no catalog asset of this name; root prim `WaterWave`, 0.32 units across (others are 32) | **Blocked**: confirm which tile it replaces (or add as a new asset with a thumbnail) |
+| `shallow_lagoon_ripples`, `swampy_green_bubbling_water`, `turquoise_river` | shipped static files | none | n/a | **Waiting** for Codex files |
+
+Thumbnails were not regenerated. Calm and high-tide now look different at rest (taller swell), so Bryce may want new thumbnails.
+
 ## Inventory (from `AssetManifest.json`, category `water`)
 
 All seven are OpenSCAD exports: Y-up, `metersPerUnit` 1, a 32 × 32 disc footprint, root origin (0,0,0), translucent UsdPreviewSurface materials, no UVs. **No editable `.blend` or parametric source exists.** `3MF/Water/*.3mf` (and the extension-less older variants) are mesh exports, and `3MF/USDZ/Water/*.usdz` are byte-identical to the shipped files. Every tile passes `Scripts/blender/check_water_import_fidelity.py`, which confirms that geometry, face counts, materials incl. opacity, dimensions, axes and origin survive the Blender import. No island has water built in (all island materials are opaque earth/sand/foliage), so no island is in scope. `coral` uses water snapping but is a plant, so it is out of scope.
