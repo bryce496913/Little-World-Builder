@@ -108,6 +108,7 @@ struct BrowseButtons: View {
 }
 
 struct SceneButtons: View {
+    @EnvironmentObject var saveConfirmation: WorldSaveConfirmation
     @EnvironmentObject var sceneManager: SceneManager
     @EnvironmentObject var worldManager: WorldManager
     @EnvironmentObject var placementSettings: PlacementSettings
@@ -115,8 +116,9 @@ struct SceneButtons: View {
     var body: some View {
         HStack(spacing: 14) {
             ControlButton(title: "Save", systemIconName: "square.and.arrow.down") {
-                self.sceneManager.shouldSaveSceneToFilesystem = true
+                self.saveConfirmation.save(using: worldManager)
             }
+            .disabled(saveConfirmation.isSaving)
 
             ControlButton(title: "Clear", systemIconName: "trash", role: .destructive) {
                 self.sceneManager.clearCurrentScene()

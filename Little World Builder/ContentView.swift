@@ -7,6 +7,7 @@
 
 import SwiftUI
 
+
 struct ContentView: View {
     @EnvironmentObject var placementSettings: PlacementSettings
     @EnvironmentObject var modelsViewModel: ModelsViewModel
@@ -14,6 +15,7 @@ struct ContentView: View {
     @EnvironmentObject var worldManager: WorldManager
     @Environment(\.dismiss) private var dismiss
 
+    @StateObject private var saveConfirmation = WorldSaveConfirmation()
     @State private var selectedControlMode: Int = 0
     @State private var isControlsVisible: Bool = true
     @State private var showBrowse: Bool = false
@@ -32,6 +34,14 @@ struct ContentView: View {
                 EditView()
             } else {
                 ControlView(selectControlMode: $selectedControlMode, isControlsVisible: $isControlsVisible, showBrowse: $showBrowse)
+            }
+        }
+        .environmentObject(saveConfirmation)
+        .overlay(alignment: .top) {
+            if let feedback = saveConfirmation.feedback {
+                WorldSaveBanner(feedback: feedback)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 106)
             }
         }
         .background(AppTheme.background)
@@ -83,5 +93,24 @@ struct ContentView_Previews: PreviewProvider {
             .environmentObject(SceneManager())
             .environmentObject(ModelsViewModel())
             .environmentObject(WorldManager())
+    }
+}
+
+private struct WorldSaveBanner: View {
+    let feedback: WorldSaveFeedback
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(feedback.title).font(.headline)
+            Text(feedback.message).font(.subheadline)
+        }
+        .foregroundStyle(AppTheme.text)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(AppTheme.surface.opacity(0.98))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(AppTheme.highlight, lineWidth: 1))
+        .accessibilityElement(children: .combine)
+        .allowsHitTesting(false)
     }
 }

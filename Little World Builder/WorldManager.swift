@@ -188,7 +188,8 @@ final class WorldManager: ObservableObject {
         gridConfiguration = configuration
     }
     func savedWorlds() -> [SavedWorld] { store.loadAll() }
-    func save(_ world: SavedWorld) { store.save(world) }
+    @discardableResult
+    func save(_ world: SavedWorld) -> Result<Void, Error> { store.save(world) }
     func delete(_ world: SavedWorld) { store.delete(world) }
     func beginPendingWorldRestore(worldID: UUID) -> UUID? {
         guard pendingWorldForPlacement?.id == worldID, pendingWorldRestoreID == nil else { return nil }
@@ -205,10 +206,25 @@ final class WorldManager: ObservableObject {
 }
 
 final class SavedWorldStore {
-    static let shared = SavedWorldStore(); private init() {}
-    var savedWorldsDirectory: URL { let base=(try? FileManager.default.url(for:.documentDirectory,in:.userDomainMask,appropriateFor:nil,create:true)) ?? .temporaryDirectory; let url=base.appendingPathComponent("SavedWorlds",isDirectory:true); try? FileManager.default.createDirectory(at:url,withIntermediateDirectories:true); return url }
+    static let shared = SavedWorldStore()
+    private let directory: URL?
+    init(directory: URL? = nil) { self.directory = directory }
+    var savedWorldsDirectory: URL { if let directory { return directory }; let base=(try? FileManager.default.url(for:.documentDirectory,in:.userDomainMask,appropriateFor:nil,create:true)) ?? .temporaryDirectory; let url=base.appendingPathComponent("SavedWorlds",isDirectory:true); try? FileManager.default.createDirectory(at:url,withIntermediateDirectories:true); return url }
     func url(for world: SavedWorld)->URL { savedWorldsDirectory.appendingPathComponent("\(world.id.uuidString).json") }
-    func save(_ world: SavedWorld) { do { let e=JSONEncoder(); e.outputFormatting=[.prettyPrinted,.sortedKeys]; try e.encode(world).write(to:url(for:world),options:.atomic) } catch { print("World Persistence Error: \(error.localizedDescription)") } }
+    @discardableResult
+    func save(_ world: SavedWorld) -> Result<Void, Error> {
+        do {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(world)
+            let destination = url(for: world)
+            try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: destination, options: .atomic)
+            return .success(())
+        } catch {
+            return .failure(error)
+        }
+    }
     func loadAll()->[SavedWorld] { ((try? FileManager.default.contentsOfDirectory(at:savedWorldsDirectory,includingPropertiesForKeys:nil)) ?? []).filter{$0.pathExtension=="json"}.compactMap { url in do { return try JSONDecoder().decode(SavedWorld.self,from:Data(contentsOf:url)) } catch { print("World Compatibility Error [\(url.lastPathComponent)]: \(error.localizedDescription)"); return nil } }.sorted{$0.updatedAt>$1.updatedAt} }
     func delete(_ world: SavedWorld) { try? FileManager.default.removeItem(at:url(for:world)); if let t=world.thumbnailFileName { try? FileManager.default.removeItem(at:savedWorldsDirectory.appendingPathComponent(t)) } }
 }

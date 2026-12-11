@@ -1450,3 +1450,116 @@ extension Little_World_BuilderTests {
         XCTAssertEqual(restored.position.y, finalY)
     }
 }
+
+extension Little_World_BuilderTests {
+    @MainActor
+    func testSaveConfirmationOnlySucceedsAfterCompletedAtomicWrite() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = SavedWorldStore(directory: directory)
+        let (manager, root) = activeManager()
+        let (_, entity) = registeredObject(id: "tree", name: "Tree", in: manager, root: root)
+        entity.position = [0.231, 0.137, -0.347]
+        let before = entity.transform
+        var announcements: [String] = []
+        let confirmation = WorldSaveConfirmation { announcements.append($0) }
+        var saved: SavedWorld?
+        confirmation.save(using: manager) { world in
+            XCTAssertTrue(confirmation.isSaving)
+            XCTAssertNil(confirmation.feedback)
+            XCTAssertTrue(announcements.isEmpty)
+            // Even a reentrant tap cannot start another write while the first is in progress.
+            confirmation.save(using: manager) { _ in
+                XCTFail("Duplicate save started")
+                return .success(())
+            }
+            let result = store.save(world)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: store.url(for: world).path))
+            XCTAssertNil(confirmation.feedback)
+            saved = world
+            return result
+        }
+        guard case .success(let attemptID) = confirmation.feedback else { return XCTFail("Expected completed success") }
+        XCTAssertFalse(confirmation.isSaving)
+        XCTAssertEqual(announcements, ["World saved! Your little world is ready to explore again."])
+        let decoded = try JSONDecoder().decode(SavedWorld.self, from: Data(contentsOf: store.url(for: XCTUnwrap(saved))))
+        XCTAssertEqual(decoded.schemaVersion, 2)
+        XCTAssertEqual(decoded.placedAssets.first?.localTransform.position.y, 0.137)
+        XCTAssertEqual(entity.transform.matrix, before.matrix)
+        confirmation.dismissSuccess(attemptID: attemptID)
+        XCTAssertNil(confirmation.feedback)
+    }
+
+    @MainActor
+    func testSaveWriteFailureNeverPresentsSuccessAndRetryReplacesError() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let blocker = directory.appendingPathComponent("not-a-directory")
+        try Data("fixture".utf8).write(to: blocker)
+        let failingStore = SavedWorldStore(directory: blocker)
+        let workingStore = SavedWorldStore(directory: directory.appendingPathComponent("worlds"))
+        let (manager, root) = activeManager()
+        let (id, entity) = registeredObject(id: "fish", name: "Fish", in: manager, root: root)
+        entity.position.y = -0.083; manager.select(instanceID: id)
+        let before = entity.transform
+        var announcements: [String] = []
+        let confirmation = WorldSaveConfirmation { announcements.append($0) }
+        var failedWorld: SavedWorld?
+        confirmation.save(using: manager) { world in
+            failedWorld = world
+            return failingStore.save(world)
+        }
+        guard case .failure = confirmation.feedback else { return XCTFail("Expected write failure") }
+        XCTAssertEqual(confirmation.feedback?.title, "Couldn’t save your world.")
+        XCTAssertEqual(confirmation.feedback?.message, "Nothing in the scene was changed. Please try saving again.")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: failingStore.url(for: try XCTUnwrap(failedWorld)).path))
+        XCTAssertEqual(announcements.count, 1)
+        XCTAssertFalse(announcements[0].contains("World saved!"))
+        XCTAssertFalse(confirmation.isSaving)
+        XCTAssertEqual(entity.transform.matrix, before.matrix)
+        XCTAssertEqual(manager.interactionState.selection?.instanceID, id)
+        confirmation.save(using: manager) { world in
+            XCTAssertNil(confirmation.feedback, "Retry must clear the stale error before writing")
+            return workingStore.save(world)
+        }
+        guard case .success = confirmation.feedback else { return XCTFail("Retry should succeed") }
+        XCTAssertEqual(announcements.count, 2)
+        XCTAssertEqual(workingStore.loadAll().count, 1)
+        XCTAssertEqual(entity.transform.matrix, before.matrix)
+    }
+
+    @MainActor
+    func testOldSaveDismissalCannotHideANewerSuccessOrFailure() {
+        enum WriteError: Error { case simulated }
+        let (manager, _) = activeManager()
+        let confirmation = WorldSaveConfirmation(announce: { _ in })
+        confirmation.save(using: manager, write: { _ in .success(()) })
+        guard case .success(let firstID) = confirmation.feedback else { return XCTFail("Expected first success") }
+        confirmation.save(using: manager) { _ in
+            XCTAssertNil(confirmation.feedback)
+            return .success(())
+        }
+        guard case .success(let secondID) = confirmation.feedback else { return XCTFail("Expected fresh success") }
+        XCTAssertNotEqual(firstID, secondID)
+        confirmation.dismissSuccess(attemptID: firstID)
+        XCTAssertEqual(confirmation.feedback, .success(secondID))
+        confirmation.save(using: manager, write: { _ in .failure(WriteError.simulated) })
+        let failure = confirmation.feedback
+        guard case .failure = failure else { return XCTFail("Expected failure") }
+        confirmation.dismissSuccess(attemptID: firstID)
+        confirmation.dismissSuccess(attemptID: secondID)
+        XCTAssertEqual(confirmation.feedback, failure)
+    }
+
+    @MainActor
+    func testSaveWithoutActiveWorldReportsFailureWithoutCallingWriter() {
+        let confirmation = WorldSaveConfirmation(announce: { _ in })
+        confirmation.save(using: WorldManager()) { _ in
+            XCTFail("No world to write")
+            return .success(())
+        }
+        guard case .failure = confirmation.feedback else { return XCTFail("Missing world must not report success") }
+        XCTAssertFalse(confirmation.isSaving)
+    }
+}
