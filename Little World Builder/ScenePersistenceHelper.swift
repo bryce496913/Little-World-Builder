@@ -35,6 +35,11 @@ enum WorldSaveFeedback: Equatable {
     case success(UUID)
     case failure(UUID)
 
+    var attemptID: UUID {
+        switch self {
+        case .success(let id), .failure(let id): return id
+        }
+    }
     var title: String {
         switch self {
         case .success: return "World saved!"
@@ -73,22 +78,31 @@ final class WorldSaveConfirmation: ObservableObject {
         let attemptID = UUID()
         // The existing write is synchronous. Only its completed result can publish feedback.
         let result = ScenePersistenceHelper.saveWorld(using: manager, write: write)
+        let visibleSeconds: UInt64
         switch result {
         case .success:
             feedback = .success(attemptID)
-            dismissal = Task { [weak self] in
-                do { try await Task.sleep(nanoseconds: 3_000_000_000) }
-                catch { return }
-                self?.dismissSuccess(attemptID: attemptID)
-            }
+            visibleSeconds = 3
         case .failure:
             feedback = .failure(attemptID)
+            visibleSeconds = 5
+        }
+        dismissal = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: visibleSeconds * 1_000_000_000) }
+            catch { return }
+            self?.dismiss(attemptID: attemptID)
         }
         if let feedback { announce(feedback.title + " " + feedback.message) }
     }
 
     func dismissSuccess(attemptID: UUID) {
         guard feedback == .success(attemptID) else { return }
+        feedback = nil
+    }
+
+    /// Clears the banner for this attempt, success or failure, unless a newer attempt replaced it.
+    func dismiss(attemptID: UUID) {
+        guard feedback?.attemptID == attemptID else { return }
         feedback = nil
     }
 }
