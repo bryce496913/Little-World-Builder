@@ -1559,7 +1559,11 @@ extension Little_World_BuilderTests {
             XCTFail("No world to write")
             return .success(())
         }
-        guard case .failure = confirmation.feedback else { return XCTFail("Missing world must not report success") }
+        guard case .failure(let attemptID) = confirmation.feedback else { return XCTFail("Missing world must not report success") }
         XCTAssertFalse(confirmation.isSaving)
+        confirmation.dismiss(attemptID: UUID())
+        XCTAssertNotNil(confirmation.feedback, "A stale attempt must not clear the current error")
+        confirmation.dismiss(attemptID: attemptID)
+        XCTAssertNil(confirmation.feedback, "The error banner must be dismissable")
     }
 }
