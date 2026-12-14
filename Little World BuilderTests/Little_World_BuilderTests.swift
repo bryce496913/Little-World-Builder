@@ -584,11 +584,169 @@ final class Little_World_BuilderTests: XCTestCase {
 
     func testManifestIsCompleteUniqueAndValid() throws {
         let entries=try manifest(); XCTAssertFalse(entries.isEmpty)
-        XCTAssertEqual(entries.count, 27)
+        XCTAssertEqual(entries.count, 64)
         XCTAssertEqual(Set(entries.map(\.id)).count,entries.count); XCTAssertEqual(Set(entries.map(\.fileName)).count,entries.count)
         for entry in entries { XCTAssertTrue(entry.validationErrors.isEmpty,"\(entry.id): \(entry.validationErrors)"); XCTAssertNotNil(ModelCategory(rawValue:entry.category.rawValue)); XCTAssertTrue(entry.defaultScale.isFinite); XCTAssertNotNil(entry.rotationXDegrees,"\(entry.id): rotation must be explicit"); XCTAssertTrue(entry.rotationXDegrees?.isFinite ?? false); XCTAssertGreaterThan(entry.defaultScale,0); XCTAssertGreaterThan(entry.gridFootprint.width,0); XCTAssertGreaterThan(entry.gridFootprint.depth,0); XCTAssertEqual((entry.fileName as NSString).deletingPathExtension,(entry.thumbnailFileName as NSString).deletingPathExtension,"\(entry.id): thumbnail must match USDZ basename") }
         let bundled=try FileManager.default.contentsOfDirectory(at:root.appendingPathComponent("App Ready USDZ"),includingPropertiesForKeys:nil).filter{$0.pathExtension=="usdz"}
         XCTAssertEqual(Set(entries.map(\.fileName)),Set(bundled.map(\.lastPathComponent)))
+    }
+
+    // Reviewed main cd62fae: only the following 37 catalog entries are new.
+    private struct NewCatalogAsset {
+        let id: String
+        let stem: String
+        let name: String
+        let category: ModelCategory
+        let role: PlacementRole
+        let snap: SnapBehavior
+        let width: Int
+        let depth: Int
+        let scale: Float
+        // Measured from the committed Y-up point arrays (no authored xformOps).
+        let authoredExtents: SIMD3<Float>
+    }
+
+    private var newCatalogAssets: [NewCatalogAsset] { [
+        .init(id: "palm_tree", stem: "palm_tree", name: "Palm Tree", category: .trees, role: .tree, snap: .ground, width: 1, depth: 1, scale: 0.6, authoredExtents: [0.004645716, 0.005350548, 0.004645716]),
+        .init(id: "palm_trees", stem: "palm_trees", name: "Palm Trees", category: .trees, role: .tree, snap: .ground, width: 2, depth: 2, scale: 0.5, authoredExtents: [0.009043775, 0.005618076, 0.009395191]),
+        .init(id: "pine_tree", stem: "pine_tree", name: "Pine Tree", category: .trees, role: .tree, snap: .ground, width: 1, depth: 1, scale: 0.6, authoredExtents: [0.0031, 0.005327032, 0.002684678]),
+        .init(id: "pine_trees", stem: "pine_trees", name: "Pine Trees", category: .trees, role: .tree, snap: .ground, width: 2, depth: 2, scale: 0.5, authoredExtents: [0.005608478, 0.006126087, 0.005320639]),
+        .init(id: "bamboo", stem: "bamboo", name: "Bamboo", category: .plants, role: .plant, snap: .ground, width: 1, depth: 1, scale: 0.55, authoredExtents: [0.004795167, 0.006425904, 0.003932061]),
+        .init(id: "bush", stem: "bush", name: "Bush", category: .plants, role: .plant, snap: .ground, width: 1, depth: 1, scale: 0.4, authoredExtents: [0.002998582, 0.001137242, 0.00200029]),
+        .init(id: "cacti", stem: "cacti", name: "Cacti", category: .plants, role: .plant, snap: .ground, width: 2, depth: 1, scale: 0.35, authoredExtents: [0.003199882, 0.003933012, 0.002513906]),
+        .init(id: "cactus", stem: "cactus", name: "Cactus", category: .plants, role: .plant, snap: .ground, width: 1, depth: 1, scale: 0.45, authoredExtents: [0.001939, 0.003831961, 0.000796329]),
+        .init(id: "large_mushroom", stem: "large_mushroom", name: "Large Mushroom", category: .plants, role: .plant, snap: .ground, width: 1, depth: 1, scale: 0.6, authoredExtents: [0.003744858, 0.005555179, 0.003771621]),
+        .init(id: "mushrooms", stem: "mushrooms", name: "Mushrooms", category: .plants, role: .plant, snap: .ground, width: 1, depth: 1, scale: 0.5, authoredExtents: [0.002463046, 0.00187067, 0.00168643]),
+        .init(id: "blacktip_shark", stem: "black_tip", name: "Blacktip Shark", category: .creatures, role: .creature, snap: .floating, width: 2, depth: 1, scale: 0.45, authoredExtents: [0.002624191, 0.0008, 0.001292724]),
+        .init(id: "butterflies", stem: "butterflies", name: "Butterflies", category: .creatures, role: .creature, snap: .floating, width: 2, depth: 2, scale: 0.4, authoredExtents: [0.004915826, 0.002115791, 0.005112962]),
+        .init(id: "dolphins", stem: "dolphins", name: "Dolphins", category: .creatures, role: .creature, snap: .floating, width: 2, depth: 1, scale: 0.5, authoredExtents: [0.003298931, 0.001438255, 0.001918358]),
+        .init(id: "great_white_shark", stem: "great_white", name: "Great White Shark", category: .creatures, role: .creature, snap: .floating, width: 3, depth: 2, scale: 0.4, authoredExtents: [0.003557005, 0.00134, 0.001891566]),
+        .init(id: "hammerhead_shark", stem: "hammerhead", name: "Hammerhead Shark", category: .creatures, role: .creature, snap: .floating, width: 3, depth: 1, scale: 0.35, authoredExtents: [0.002892672, 0.00095, 0.001191594]),
+        .init(id: "jellyfish", stem: "jelly_fish", name: "Jellyfish", category: .creatures, role: .creature, snap: .floating, width: 2, depth: 2, scale: 0.45, authoredExtents: [0.005519552, 0.002770701, 0.005416941]),
+        .init(id: "land_penguins", stem: "land_penguins", name: "Land Penguins", category: .creatures, role: .creature, snap: .ground, width: 1, depth: 1, scale: 0.5, authoredExtents: [0.002357201, 0.001210496, 0.00241782]),
+        .init(id: "seal", stem: "seal", name: "Seal", category: .creatures, role: .creature, snap: .floating, width: 2, depth: 1, scale: 0.4, authoredExtents: [0.002654801, 0.000524108, 0.001129223]),
+        .init(id: "swimming_penguins", stem: "swimming_penguins", name: "Swimming Penguins", category: .creatures, role: .creature, snap: .floating, width: 2, depth: 2, scale: 0.4, authoredExtents: [0.002766546, 0.000944253, 0.002288438]),
+        .init(id: "whale_shark", stem: "whale_shark", name: "Whale Shark", category: .creatures, role: .creature, snap: .floating, width: 3, depth: 2, scale: 0.45, authoredExtents: [0.004227833, 0.00138, 0.002670886]),
+        .init(id: "beach_hut", stem: "beach_hut", name: "Beach Hut", category: .structures, role: .structure, snap: .ground, width: 2, depth: 1, scale: 0.55, authoredExtents: [0.00489, 0.00508, 0.003066386]),
+        .init(id: "dock", stem: "dock", name: "Dock", category: .structures, role: .structure, snap: .ground, width: 3, depth: 1, scale: 0.65, authoredExtents: [0.00621112, 0.005433846, 0.002790943]),
+        .init(id: "fence", stem: "fench", name: "Fence", category: .structures, role: .structure, snap: .ground, width: 2, depth: 1, scale: 0.5, authoredExtents: [0.003697875, 0.001383645, 0.000356668]),
+        .init(id: "fishing_shack", stem: "fishing_shack", name: "Fishing Shack", category: .structures, role: .structure, snap: .ground, width: 2, depth: 1, scale: 0.6, authoredExtents: [0.005825, 0.00469, 0.002898916]),
+        .init(id: "lighthouse", stem: "lighthouse", name: "Lighthouse", category: .structures, role: .structure, snap: .ground, width: 1, depth: 1, scale: 0.95, authoredExtents: [0.004942519, 0.011675, 0.005069624]),
+        .init(id: "log_cabin", stem: "log_cabin", name: "Log Cabin", category: .structures, role: .structure, snap: .ground, width: 2, depth: 1, scale: 0.65, authoredExtents: [0.00585, 0.00513, 0.003834212]),
+        .init(id: "small_cottage", stem: "small_cottage", name: "Small Cottage", category: .structures, role: .structure, snap: .ground, width: 2, depth: 1, scale: 0.55, authoredExtents: [0.005026899, 0.00544, 0.003573832]),
+        .init(id: "fishing_boat", stem: "fishingboat", name: "Fishing Boat", category: .vehicles, role: .vehicle, snap: .water, width: 3, depth: 1, scale: 0.5, authoredExtents: [0.005024462, 0.002886961, 0.002031049]),
+        .init(id: "pirate_ship", stem: "pirate_ship", name: "Pirate Ship", category: .vehicles, role: .vehicle, snap: .water, width: 3, depth: 1, scale: 0.6, authoredExtents: [0.008293108, 0.007003426, 0.00285]),
+        .init(id: "raft", stem: "raft", name: "Raft", category: .vehicles, role: .vehicle, snap: .water, width: 2, depth: 1, scale: 0.5, authoredExtents: [0.004294823, 0.0035, 0.00288]),
+        .init(id: "rowboat", stem: "rowboat", name: "Rowboat", category: .vehicles, role: .vehicle, snap: .water, width: 1, depth: 2, scale: 0.5, authoredExtents: [0.003862083, 0.000907927, 0.00448737]),
+        .init(id: "sailboat", stem: "sailboat", name: "Sailboat", category: .vehicles, role: .vehicle, snap: .water, width: 3, depth: 1, scale: 0.55, authoredExtents: [0.005058261, 0.00635, 0.001661212]),
+        .init(id: "campfire", stem: "campfire", name: "Campfire", category: .decor, role: .decor, snap: .ground, width: 1, depth: 1, scale: 0.45, authoredExtents: [0.00278777, 0.001986322, 0.002966666]),
+        .init(id: "chest", stem: "chest", name: "Chest", category: .decor, role: .decor, snap: .ground, width: 1, depth: 1, scale: 0.4, authoredExtents: [0.001648, 0.001545564, 0.001526209]),
+        .init(id: "hammock", stem: "hammock", name: "Hammock", category: .decor, role: .decor, snap: .ground, width: 3, depth: 1, scale: 0.4, authoredExtents: [0.006118074, 0.004044078, 0.002105539]),
+        .init(id: "table", stem: "table", name: "Table", category: .decor, role: .decor, snap: .ground, width: 1, depth: 1, scale: 0.5, authoredExtents: [0.00217, 0.00103063, 0.001756]),
+        .init(id: "tent", stem: "tent", name: "Tent", category: .decor, role: .decor, snap: .ground, width: 1, depth: 2, scale: 0.5, authoredExtents: [0.002857812, 0.001668798, 0.003755254]),
+    ] }
+
+    func testOriginal27CatalogEntriesAreUnchanged() throws {
+        let snapshot = root.appendingPathComponent("Little World BuilderTests/Fixtures/CatalogBaseline27.json")
+        let baseline = try AssetManifestLoader.decode(Data(contentsOf: snapshot))
+        XCTAssertEqual(baseline.count, 27)
+        let entries = try manifest()
+        XCTAssertEqual(Array(entries.prefix(27)), baseline)
+    }
+
+    func testNewCatalogPairsAndPlacementMetadata() throws {
+        let entries = Dictionary(uniqueKeysWithValues: try manifest().map { ($0.id, $0) })
+        XCTAssertEqual(newCatalogAssets.count, 37)
+        XCTAssertEqual(Set(newCatalogAssets.map(\.id)).count, 37)
+        for expected in newCatalogAssets {
+            let entry = try XCTUnwrap(entries[expected.id], expected.id)
+            XCTAssertEqual(entry.fileName, "\(expected.stem).usdz", expected.id)
+            XCTAssertEqual(entry.thumbnailFileName, "\(expected.stem).png", expected.id)
+            XCTAssertEqual(entry.displayName, expected.name, expected.id)
+            XCTAssertEqual(entry.category, expected.category, expected.id)
+            XCTAssertEqual(entry.placementRole, expected.role, expected.id)
+            XCTAssertEqual(entry.snapBehavior, expected.snap, expected.id)
+            XCTAssertEqual(entry.gridFootprint, GridFootprint(width: expected.width, depth: expected.depth), expected.id)
+            XCTAssertEqual(entry.defaultScale, expected.scale, expected.id)
+            XCTAssertEqual(entry.rotationXDegrees, 0, expected.id)
+            XCTAssertFalse(PlacementTargetPolicy.isSupportCapable(category: entry.category, placementRole: entry.placementRole), expected.id)
+            XCTAssertLessThan(0.18 * Float(max(expected.width, expected.depth)) * expected.scale, 0.54, expected.id)
+        }
+        let files = Set(entries.values.map(\.fileName))
+        for stem in ["ancient_stone_ruins", "watch_tower", "well", "windmill"] {
+            XCTAssertFalse(files.contains("\(stem).usdz"))
+            XCTAssertNil(entries[stem])
+        }
+    }
+
+    func testAppBundleResolvesAll64ExactCatalogResources() throws {
+        let bundle = Bundle.main
+        let url = try XCTUnwrap(bundle.url(forResource: "AssetManifest", withExtension: "json"))
+        let entries = try AssetManifestLoader.decode(Data(contentsOf: url))
+        XCTAssertEqual(entries.count, 64)
+        let catalog = ModelsViewModel()
+        catalog.fetchData(bundle: bundle)
+        XCTAssertEqual(catalog.models.count, 64)
+        for entry in entries {
+            XCTAssertNotNil(bundle.url(forResource: (entry.fileName as NSString).deletingPathExtension,
+                                       withExtension: "usdz", subdirectory: "App Ready USDZ"), entry.id)
+            let thumbnail = try XCTUnwrap(bundle.url(forResource: (entry.thumbnailFileName as NSString).deletingPathExtension,
+                                                     withExtension: "png", subdirectory: "Thumbnails"), entry.id)
+            XCTAssertNotNil(UIImage(contentsOfFile: thumbnail.path), entry.id)
+            XCTAssertEqual(catalog.model(matching: entry.id)?.assetFileName, entry.fileName)
+            XCTAssertEqual(catalog.model(matching: entry.fileName)?.id, entry.id)
+        }
+    }
+
+    @MainActor
+    func testNewModelsLoadPrepareAndRestoreThroughExistingPath() async throws {
+        let entries = Dictionary(uniqueKeysWithValues: try manifest().map { ($0.id, $0) })
+        for expected in newCatalogAssets {
+            let entry = try XCTUnwrap(entries[expected.id])
+            let model = Model(entry: entry, assetURL: root.appendingPathComponent("App Ready USDZ/\(entry.fileName)"))
+            let loaded = expectation(description: "Load \(entry.id) through ModelEntity.loadModelAsync")
+            model.asyncLoadModelEntity { success, error in
+                XCTAssertTrue(success, "\(entry.id): \(String(describing: error))")
+                loaded.fulfill()
+            }
+            await fulfillment(of: [loaded], timeout: 30)
+            let geometry = try XCTUnwrap(model.preparedPlacementGeometry(), entry.id)
+            let bounds = geometry.normalizedBounds
+            let targetSize = 0.18 * Float(max(expected.width, expected.depth)) * expected.scale
+            XCTAssertEqual(max(bounds.extents.x, max(bounds.extents.y, bounds.extents.z)), targetSize, accuracy: 0.0001, entry.id)
+            XCTAssertEqual(bounds.min.y, 0, accuracy: 0.0001, entry.id)
+            // Detect a sideways import or lost catalog orientation after actual app preparation.
+            XCTAssertEqual(bounds.extents.x / bounds.extents.y, expected.authoredExtents.x / expected.authoredExtents.y, accuracy: 0.02, entry.id)
+            XCTAssertEqual(bounds.extents.z / bounds.extents.y, expected.authoredExtents.z / expected.authoredExtents.y, accuracy: 0.02, entry.id)
+            let root = Entity()
+            let contact = Transform(rotation: simd_quatf(angle: 0.3, axis: [0, 1, 0]), translation: [0.13, 0.19, -0.27])
+            let placed = try XCTUnwrap(model.makePlacementEntity(using: contact), entry.id)
+            root.addChild(placed)
+            XCTAssertEqual(placed.visualBounds(relativeTo: root).min.y, contact.translation.y, accuracy: 0.0001, entry.id)
+            placed.scale *= 1.1
+            placed.position.y += 0.04
+            let saved = SavedPlacedAsset(id: UUID(), catalogAssetID: entry.id, assetFileName: entry.fileName,
+                                         displayName: entry.displayName, category: entry.category,
+                                         localTransform: CodableTransform(placed.transform))
+            let now = Date()
+            let world = SavedWorld(id: UUID(), name: "Registration regression", createdAt: now, updatedAt: now,
+                                   placedAssets: [saved], thumbnailFileName: nil)
+            let decodedWorld = try JSONDecoder().decode(SavedWorld.self, from: JSONEncoder().encode(world))
+            XCTAssertEqual(decodedWorld.schemaVersion, 2)
+            let decoded = try XCTUnwrap(decodedWorld.placedAssets.first)
+            let restoredRoot = Entity()
+            restoredRoot.position = [1.2, 0.5, -0.8]
+            let restored = try XCTUnwrap(model.modelEntity?.clone(recursive: true), entry.id)
+            restoredRoot.addChild(restored)
+            XCTAssertTrue(SavedPlacedAssetRestorer.apply(decoded, to: restored, under: restoredRoot))
+            XCTAssertTrue(restored.parent === restoredRoot)
+            XCTAssertEqual(decoded.id, saved.id)
+            XCTAssertEqual(decoded.catalogAssetID, entry.id)
+            XCTAssertEqual(decoded.assetFileName, entry.fileName)
+            XCTAssertEqual(restored.transform.translation, placed.transform.translation)
+            XCTAssertEqual(restored.transform.rotation.vector, placed.transform.rotation.vector)
+            XCTAssertEqual(restored.transform.scale, placed.transform.scale)
+        }
     }
 
     func testCreatureManifestMetadata() throws {

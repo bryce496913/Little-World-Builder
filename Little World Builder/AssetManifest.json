@@ -403,5 +403,560 @@
     },
     "snapBehavior": "water",
     "rotationXDegrees": 0.0
+  },
+  {
+    "id": "palm_tree",
+    "fileName": "palm_tree.usdz",
+    "displayName": "Palm Tree",
+    "category": "trees",
+    "thumbnailFileName": "palm_tree.png",
+    "defaultScale": 0.6,
+    "placementRole": "tree",
+    "gridFootprint": {
+      "width": 1,
+      "depth": 1
+    },
+    "snapBehavior": "ground",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "palm_trees",
+    "fileName": "palm_trees.usdz",
+    "displayName": "Palm Trees",
+    "category": "trees",
+    "thumbnailFileName": "palm_trees.png",
+    "defaultScale": 0.5,
+    "placementRole": "tree",
+    "gridFootprint": {
+      "width": 2,
+      "depth": 2
+    },
+    "snapBehavior": "ground",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "pine_tree",
+    "fileName": "pine_tree.usdz",
+    "displayName": "Pine Tree",
+    "category": "trees",
+    "thumbnailFileName": "pine_tree.png",
+    "defaultScale": 0.6,
+    "placementRole": "tree",
+    "gridFootprint": {
+      "width": 1,
+      "depth": 1
+    },
+    "snapBehavior": "ground",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "pine_trees",
+    "fileName": "pine_trees.usdz",
+    "displayName": "Pine Trees",
+    "category": "trees",
+    "thumbnailFileName": "pine_trees.png",
+    "defaultScale": 0.5,
+    "placementRole": "tree",
+    "gridFootprint": {
+      "width": 2,
+      "depth": 2
+    },
+    "snapBehavior": "ground",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "bamboo",
+    "fileName": "bamboo.usdz",
+    "displayName": "Bamboo",
+    "category": "plants",
+    "thumbnailFileName": "bamboo.png",
+    "defaultScale": 0.55,
+    "placementRole": "plant",
+    "gridFootprint": {
+      "width": 1,
+      "depth": 1
+    },
+    "snapBehavior": "ground",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "bush",
+    "fileName": "bush.usdz",
+    "displayName": "Bush",
+    "category": "plants",
+    "thumbnailFileName": "bush.png",
+    "defaultScale": 0.4,
+    "placementRole": "plant",
+    "gridFootprint": {
+      "width": 1,
+      "depth": 1
+    },
+    "snapBehavior": "ground",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "cacti",
+    "fileName": "cacti.usdz",
+    "displayName": "Cacti",
+    "category": "plants",
+    "thumbnailFileName": "cacti.png",
+    "defaultScale": 0.35,
+    "placementRole": "plant",
+    "gridFootprint": {
+      "width": 2,
+      "depth": 1
+    },
+    "snapBehavior": "ground",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "cactus",
+    "fileName": "cactus.usdz",
+    "displayName": "Cactus",
+    "category": "plants",
+    "thumbnailFileName": "cactus.png",
+    "defaultScale": 0.45,
+    "placementRole": "plant",
+    "gridFootprint": {
+      "width": 1,
+      "depth": 1
+    },
+    "snapBehavior": "ground",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "large_mushroom",
+    "fileName": "large_mushroom.usdz",
+    "displayName": "Large Mushroom",
+    "category": "plants",
+    "thumbnailFileName": "large_mushroom.png",
+    "defaultScale": 0.6,
+    "placementRole": "plant",
+    "gridFootprint": {
+      "width": 1,
+      "depth": 1
+    },
+    "snapBehavior": "ground",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "mushrooms",
+    "fileName": "mushrooms.usdz",
+    "displayName": "Mushrooms",
+    "category": "plants",
+    "thumbnailFileName": "mushrooms.png",
+    "defaultScale": 0.5,
+    "placementRole": "plant",
+    "gridFootprint": {
+      "width": 1,
+      "depth": 1
+    },
+    "snapBehavior": "ground",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "blacktip_shark",
+    "fileName": "black_tip.usdz",
+    "displayName": "Blacktip Shark",
+    "category": "creatures",
+    "thumbnailFileName": "black_tip.png",
+    "defaultScale": 0.45,
+    "placementRole": "creature",
+    "gridFootprint": {
+      "width": 2,
+      "depth": 1
+    },
+    "snapBehavior": "floating",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "butterflies",
+    "fileName": "butterflies.usdz",
+    "displayName": "Butterflies",
+    "category": "creatures",
+    "thumbnailFileName": "butterflies.png",
+    "defaultScale": 0.4,
+    "placementRole": "creature",
+    "gridFootprint": {
+      "width": 2,
+      "depth": 2
+    },
+    "snapBehavior": "floating",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "dolphins",
+    "fileName": "dolphins.usdz",
+    "displayName": "Dolphins",
+    "category": "creatures",
+    "thumbnailFileName": "dolphins.png",
+    "defaultScale": 0.5,
+    "placementRole": "creature",
+    "gridFootprint": {
+      "width": 2,
+      "depth": 1
+    },
+    "snapBehavior": "floating",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "great_white_shark",
+    "fileName": "great_white.usdz",
+    "displayName": "Great White Shark",
+    "category": "creatures",
+    "thumbnailFileName": "great_white.png",
+    "defaultScale": 0.4,
+    "placementRole": "creature",
+    "gridFootprint": {
+      "width": 3,
+      "depth": 2
+    },
+    "snapBehavior": "floating",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "hammerhead_shark",
+    "fileName": "hammerhead.usdz",
+    "displayName": "Hammerhead Shark",
+    "category": "creatures",
+    "thumbnailFileName": "hammerhead.png",
+    "defaultScale": 0.35,
+    "placementRole": "creature",
+    "gridFootprint": {
+      "width": 3,
+      "depth": 1
+    },
+    "snapBehavior": "floating",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "jellyfish",
+    "fileName": "jelly_fish.usdz",
+    "displayName": "Jellyfish",
+    "category": "creatures",
+    "thumbnailFileName": "jelly_fish.png",
+    "defaultScale": 0.45,
+    "placementRole": "creature",
+    "gridFootprint": {
+      "width": 2,
+      "depth": 2
+    },
+    "snapBehavior": "floating",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "land_penguins",
+    "fileName": "land_penguins.usdz",
+    "displayName": "Land Penguins",
+    "category": "creatures",
+    "thumbnailFileName": "land_penguins.png",
+    "defaultScale": 0.5,
+    "placementRole": "creature",
+    "gridFootprint": {
+      "width": 1,
+      "depth": 1
+    },
+    "snapBehavior": "ground",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "seal",
+    "fileName": "seal.usdz",
+    "displayName": "Seal",
+    "category": "creatures",
+    "thumbnailFileName": "seal.png",
+    "defaultScale": 0.4,
+    "placementRole": "creature",
+    "gridFootprint": {
+      "width": 2,
+      "depth": 1
+    },
+    "snapBehavior": "floating",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "swimming_penguins",
+    "fileName": "swimming_penguins.usdz",
+    "displayName": "Swimming Penguins",
+    "category": "creatures",
+    "thumbnailFileName": "swimming_penguins.png",
+    "defaultScale": 0.4,
+    "placementRole": "creature",
+    "gridFootprint": {
+      "width": 2,
+      "depth": 2
+    },
+    "snapBehavior": "floating",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "whale_shark",
+    "fileName": "whale_shark.usdz",
+    "displayName": "Whale Shark",
+    "category": "creatures",
+    "thumbnailFileName": "whale_shark.png",
+    "defaultScale": 0.45,
+    "placementRole": "creature",
+    "gridFootprint": {
+      "width": 3,
+      "depth": 2
+    },
+    "snapBehavior": "floating",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "beach_hut",
+    "fileName": "beach_hut.usdz",
+    "displayName": "Beach Hut",
+    "category": "structures",
+    "thumbnailFileName": "beach_hut.png",
+    "defaultScale": 0.55,
+    "placementRole": "structure",
+    "gridFootprint": {
+      "width": 2,
+      "depth": 1
+    },
+    "snapBehavior": "ground",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "dock",
+    "fileName": "dock.usdz",
+    "displayName": "Dock",
+    "category": "structures",
+    "thumbnailFileName": "dock.png",
+    "defaultScale": 0.65,
+    "placementRole": "structure",
+    "gridFootprint": {
+      "width": 3,
+      "depth": 1
+    },
+    "snapBehavior": "ground",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "fence",
+    "fileName": "fench.usdz",
+    "displayName": "Fence",
+    "category": "structures",
+    "thumbnailFileName": "fench.png",
+    "defaultScale": 0.5,
+    "placementRole": "structure",
+    "gridFootprint": {
+      "width": 2,
+      "depth": 1
+    },
+    "snapBehavior": "ground",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "fishing_shack",
+    "fileName": "fishing_shack.usdz",
+    "displayName": "Fishing Shack",
+    "category": "structures",
+    "thumbnailFileName": "fishing_shack.png",
+    "defaultScale": 0.6,
+    "placementRole": "structure",
+    "gridFootprint": {
+      "width": 2,
+      "depth": 1
+    },
+    "snapBehavior": "ground",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "lighthouse",
+    "fileName": "lighthouse.usdz",
+    "displayName": "Lighthouse",
+    "category": "structures",
+    "thumbnailFileName": "lighthouse.png",
+    "defaultScale": 0.95,
+    "placementRole": "structure",
+    "gridFootprint": {
+      "width": 1,
+      "depth": 1
+    },
+    "snapBehavior": "ground",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "log_cabin",
+    "fileName": "log_cabin.usdz",
+    "displayName": "Log Cabin",
+    "category": "structures",
+    "thumbnailFileName": "log_cabin.png",
+    "defaultScale": 0.65,
+    "placementRole": "structure",
+    "gridFootprint": {
+      "width": 2,
+      "depth": 1
+    },
+    "snapBehavior": "ground",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "small_cottage",
+    "fileName": "small_cottage.usdz",
+    "displayName": "Small Cottage",
+    "category": "structures",
+    "thumbnailFileName": "small_cottage.png",
+    "defaultScale": 0.55,
+    "placementRole": "structure",
+    "gridFootprint": {
+      "width": 2,
+      "depth": 1
+    },
+    "snapBehavior": "ground",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "fishing_boat",
+    "fileName": "fishingboat.usdz",
+    "displayName": "Fishing Boat",
+    "category": "vehicles",
+    "thumbnailFileName": "fishingboat.png",
+    "defaultScale": 0.5,
+    "placementRole": "vehicle",
+    "gridFootprint": {
+      "width": 3,
+      "depth": 1
+    },
+    "snapBehavior": "water",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "pirate_ship",
+    "fileName": "pirate_ship.usdz",
+    "displayName": "Pirate Ship",
+    "category": "vehicles",
+    "thumbnailFileName": "pirate_ship.png",
+    "defaultScale": 0.6,
+    "placementRole": "vehicle",
+    "gridFootprint": {
+      "width": 3,
+      "depth": 1
+    },
+    "snapBehavior": "water",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "raft",
+    "fileName": "raft.usdz",
+    "displayName": "Raft",
+    "category": "vehicles",
+    "thumbnailFileName": "raft.png",
+    "defaultScale": 0.5,
+    "placementRole": "vehicle",
+    "gridFootprint": {
+      "width": 2,
+      "depth": 1
+    },
+    "snapBehavior": "water",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "rowboat",
+    "fileName": "rowboat.usdz",
+    "displayName": "Rowboat",
+    "category": "vehicles",
+    "thumbnailFileName": "rowboat.png",
+    "defaultScale": 0.5,
+    "placementRole": "vehicle",
+    "gridFootprint": {
+      "width": 1,
+      "depth": 2
+    },
+    "snapBehavior": "water",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "sailboat",
+    "fileName": "sailboat.usdz",
+    "displayName": "Sailboat",
+    "category": "vehicles",
+    "thumbnailFileName": "sailboat.png",
+    "defaultScale": 0.55,
+    "placementRole": "vehicle",
+    "gridFootprint": {
+      "width": 3,
+      "depth": 1
+    },
+    "snapBehavior": "water",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "campfire",
+    "fileName": "campfire.usdz",
+    "displayName": "Campfire",
+    "category": "decor",
+    "thumbnailFileName": "campfire.png",
+    "defaultScale": 0.45,
+    "placementRole": "decor",
+    "gridFootprint": {
+      "width": 1,
+      "depth": 1
+    },
+    "snapBehavior": "ground",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "chest",
+    "fileName": "chest.usdz",
+    "displayName": "Chest",
+    "category": "decor",
+    "thumbnailFileName": "chest.png",
+    "defaultScale": 0.4,
+    "placementRole": "decor",
+    "gridFootprint": {
+      "width": 1,
+      "depth": 1
+    },
+    "snapBehavior": "ground",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "hammock",
+    "fileName": "hammock.usdz",
+    "displayName": "Hammock",
+    "category": "decor",
+    "thumbnailFileName": "hammock.png",
+    "defaultScale": 0.4,
+    "placementRole": "decor",
+    "gridFootprint": {
+      "width": 3,
+      "depth": 1
+    },
+    "snapBehavior": "ground",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "table",
+    "fileName": "table.usdz",
+    "displayName": "Table",
+    "category": "decor",
+    "thumbnailFileName": "table.png",
+    "defaultScale": 0.5,
+    "placementRole": "decor",
+    "gridFootprint": {
+      "width": 1,
+      "depth": 1
+    },
+    "snapBehavior": "ground",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "tent",
+    "fileName": "tent.usdz",
+    "displayName": "Tent",
+    "category": "decor",
+    "thumbnailFileName": "tent.png",
+    "defaultScale": 0.5,
+    "placementRole": "decor",
+    "gridFootprint": {
+      "width": 1,
+      "depth": 2
+    },
+    "snapBehavior": "ground",
+    "rotationXDegrees": 0.0
   }
 ]
