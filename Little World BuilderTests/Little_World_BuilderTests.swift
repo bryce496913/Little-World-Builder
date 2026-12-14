@@ -1748,4 +1748,307 @@ extension Little_World_BuilderTests {
         confirmation.dismiss(attemptID: attemptID)
         XCTAssertNil(confirmation.feedback, "The error banner must be dismissable")
     }
+    private func waterRectangle(y: Float, x: ClosedRange<Float>, z: ClosedRange<Float>) -> [WaterSurfaceGeometry.Triangle] {
+        let a = SIMD3<Float>(x.lowerBound, y, z.lowerBound), b = SIMD3<Float>(x.lowerBound, y, z.upperBound)
+        let c = SIMD3<Float>(x.upperBound, y, z.lowerBound), d = SIMD3<Float>(x.upperBound, y, z.upperBound)
+        return [.init(a: a, b: b, c: c), .init(a: c, b: b, c: d)]
+    }
+
+    private func waterTestGeometry(halfExtent: Float = 1, raisedPool: Bool = false) throws -> WaterSurfaceGeometry {
+        var triangles = waterRectangle(y: 0, x: -halfExtent...halfExtent, z: -halfExtent...halfExtent)
+            + waterRectangle(y: 0.2, x: -halfExtent...halfExtent, z: -halfExtent...halfExtent)
+        if raisedPool { triangles += waterRectangle(y: 0.5, x: -0.62...0.62, z: -0.62...0.62) }
+        // Broad waterline must beat a much higher but tiny decorative crest/foam/bubble facet.
+        triangles += waterRectangle(y: 0.9, x: -0.05...0.05, z: -0.05...0.05)
+        return try XCTUnwrap(WaterSurfaceGeometry.select(from: triangles))
+    }
+
+    func testWaterEligibilityUsesSupportAndPendingManifestMetadata() throws {
+        let entries = try manifest()
+        let waters = entries.filter { $0.category == .water && $0.placementRole == .water }
+        let boats = entries.filter { $0.placementRole == .vehicle && $0.snapBehavior == .water }
+        XCTAssertEqual(waters.count, 7)
+        XCTAssertEqual(Set(boats.map(\.id)), Set(["fishing_boat", "pirate_ship", "raft", "rowboat", "sailboat"]))
+        for water in waters {
+            for pending in entries {
+                XCTAssertEqual(PlacementTargetPolicy.isSupportCapable(category: water.category, placementRole: water.placementRole,
+                                                                       pendingRole: pending.placementRole, pendingSnap: pending.snapBehavior),
+                               pending.placementRole == .vehicle && pending.snapBehavior == .water, pending.id)
+            }
+        }
+        for category in ModelCategory.allCases {
+            for role in PlacementRole.allCases {
+                let expected = (category == .land && role == .base) || (category == .water && role == .water)
+                XCTAssertEqual(PlacementTargetPolicy.isSupportCapable(category: category, placementRole: role,
+                                                                       pendingRole: .vehicle, pendingSnap: .water), expected)
+            }
+        }
+        for snap in SnapBehavior.allCases {
+            XCTAssertEqual(PlacementTargetPolicy.targetsWater(role: .vehicle, snap: snap), snap == .water)
+        }
+        XCTAssertFalse(PlacementTargetPolicy.targetsWater(role: .plant, snap: .water)) // Coral.
+        XCTAssertFalse(PlacementTargetPolicy.isWaterSupport(category: .vehicles, placementRole: .vehicle))
+        XCTAssertFalse(PlacementTargetPolicy.isWaterSupport(category: .water, placementRole: .decor))
+    }
+
+    func testWaterPolicyKeepsLandPlaneFallbackAndSavedWorldRootBehavior() throws {
+        var water = objectCandidate(category: .water, role: .water, position: [0, 0.4, 0])
+        water.isWaterSurface = true
+        let boat = try XCTUnwrap(PlacementTargetPolicy.select(objectCandidate: water, planeTarget: planeTarget(),
+                                                             pendingRole: .vehicle, pendingSnap: .water))
+        XCTAssertTrue(boat.isWaterSurface)
+        XCTAssertEqual(boat.worldPosition.y, 0.4)
+        var decoration = water; decoration.isWaterSurface = false
+        XCTAssertEqual(PlacementTargetPolicy.select(objectCandidate: decoration, planeTarget: planeTarget(), pendingRole: .vehicle, pendingSnap: .water)?.source, .arPlane)
+        XCTAssertEqual(PlacementTargetPolicy.select(objectCandidate: water, planeTarget: planeTarget(), pendingRole: .plant, pendingSnap: .water)?.source, .arPlane)
+        XCTAssertEqual(PlacementTargetPolicy.select(objectCandidate: nil, planeTarget: planeTarget(), pendingRole: .vehicle, pendingSnap: .water)?.source, .arPlane)
+        XCTAssertEqual(PlacementTargetPolicy.select(objectCandidate: objectCandidate(), planeTarget: planeTarget(), pendingRole: .vehicle, pendingSnap: .water)?.source, .placedObject)
+        XCTAssertEqual(PlacementTargetPolicy.select(purpose: .savedWorldRoot, objectCandidate: water, planeTarget: planeTarget(), pendingRole: .vehicle, pendingSnap: .water)?.source, .arPlane)
+        XCTAssertNil(PlacementTargetPolicy.select(purpose: .savedWorldRoot, objectCandidate: water, planeTarget: nil, pendingRole: .vehicle, pendingSnap: .water))
+    }
+
+    func testWaterlineUsesCoveredSheetsNotCrestsUndersideOrBoundsMaximum() throws {
+        let geometry = try waterTestGeometry(raisedPool: true)
+        XCTAssertEqual(try XCTUnwrap(geometry.height(at: [0, 0], supportToBuildRoot: matrix_identity_float4x4)), 0.5, accuracy: 0.00001)
+        XCTAssertEqual(try XCTUnwrap(geometry.height(at: [0.8, 0], supportToBuildRoot: matrix_identity_float4x4)), 0.2, accuracy: 0.00001)
+        XCTAssertNil(geometry.height(at: [1.01, 0], supportToBuildRoot: matrix_identity_float4x4))
+        XCTAssertNil(geometry.height(at: [.nan, 0], supportToBuildRoot: matrix_identity_float4x4))
+        XCTAssertNil(WaterSurfaceGeometry.select(from: waterRectangle(y: 0, x: -1...1, z: -1...1)))
+        XCTAssertNil(WaterSurfaceGeometry.select(from: [.init(a: [.nan, 0, 0], b: [1, 0, 0], c: [0, 0, 1])]))
+        let edited = Transform(scale: [0.5, 2, 0.8], rotation: simd_quatf(angle: 0.7, axis: [0, 1, 0]), translation: [0.3, 0.6, -0.2])
+        XCTAssertEqual(try XCTUnwrap(geometry.height(at: [0.3, -0.2], supportToBuildRoot: edited.matrix)), 1.6, accuracy: 0.00001)
+    }
+
+    func testDecorativeCutoutsFillOnlyInsideMatchingOuterOutline() throws {
+        let rectangles: [(ClosedRange<Float>, ClosedRange<Float>)] = [(-1 ... -0.2, -1...1), (0.2...1, -1...1), (-0.2...0.2, -1 ... -0.2), (-0.2...0.2, 0.2...1)]
+        let top = rectangles.flatMap { waterRectangle(y: 0.2, x: $0.0, z: $0.1) }
+        let bottom = rectangles.flatMap { waterRectangle(y: 0, x: $0.0, z: $0.1) }
+            + waterRectangle(y: 0, x: -0.2...0.2, z: -0.2...0.2)
+        let geometry = try XCTUnwrap(WaterSurfaceGeometry.select(from: bottom + top))
+        XCTAssertEqual(try XCTUnwrap(geometry.height(at: [0, 0], supportToBuildRoot: matrix_identity_float4x4)), 0.2, accuracy: 0.00001)
+        XCTAssertNil(geometry.height(at: [1.1, 0], supportToBuildRoot: matrix_identity_float4x4))
+        // A concave footprint stays concave; neither its bounding box nor a smaller raised pool expands it.
+        let lShape = waterRectangle(y: 0, x: -1...0, z: -1...1) + waterRectangle(y: 0, x: 0...1, z: -1...0)
+        let lTop = lShape.map { WaterSurfaceGeometry.Triangle(a: $0.a + [0, 0.2, 0], b: $0.b + [0, 0.2, 0], c: $0.c + [0, 0.2, 0]) }
+        let concave = try XCTUnwrap(WaterSurfaceGeometry.select(from: lShape + lTop))
+        XCTAssertNil(concave.height(at: [0.5, 0.5], supportToBuildRoot: matrix_identity_float4x4))
+        XCTAssertNotNil(concave.height(at: [-0.5, 0.5], supportToBuildRoot: matrix_identity_float4x4))
+    }
+
+    func testGridWaterlineIsResolvedAtSnappedPointAndOutsidePointIsInvalid() throws {
+        let geometry = try waterTestGeometry(raisedPool: true)
+        let raw = Transform(translation: [0.64, 0.2, 0])
+        let free = try XCTUnwrap(geometry.resolving(raw, supportToBuildRoot: matrix_identity_float4x4))
+        XCTAssertEqual(free.translation, raw.translation)
+        let grid = try XCTUnwrap(GridSnapResolver.resolve(rawLocalTransform: raw, footprint: .init(width: 3, depth: 1), snapBehavior: .water, settings: .default, requestedQuarterTurns: 1))
+        let contact = try XCTUnwrap(geometry.resolving(grid.transform, supportToBuildRoot: matrix_identity_float4x4))
+        XCTAssertEqual(contact.translation.x, grid.transform.translation.x)
+        XCTAssertEqual(contact.translation.z, grid.transform.translation.z)
+        XCTAssertEqual(contact.rotation.vector, grid.transform.rotation.vector)
+        // Quarter turns change even-footprint phase only; this odd footprint snaps 0.64 to 0.6.
+        XCTAssertEqual(contact.translation.y, 0.5, accuracy: 0.00001)
+        let narrow = try waterTestGeometry(halfExtent: 0.28)
+        let edge = Transform(translation: [0.26, 0.2, 0])
+        XCTAssertNotNil(narrow.resolving(edge, supportToBuildRoot: matrix_identity_float4x4))
+        let outside = try XCTUnwrap(GridSnapResolver.resolve(rawLocalTransform: edge, footprint: .init(width: 3, depth: 1), snapBehavior: .water, settings: .default, requestedQuarterTurns: 0))
+        XCTAssertEqual(outside.transform.translation.x, 0.3, accuracy: 0.00001)
+        XCTAssertNil(narrow.resolving(outside.transform, supportToBuildRoot: matrix_identity_float4x4))
+    }
+
+    private func registeredWater(in manager: WorldManager, root: Entity) throws -> (Model, ModelEntity, Entity, UUID) {
+        let entry = try XCTUnwrap(try manifest().first { $0.id == "calm_low_level_water" })
+        let model = Model(entry: entry, assetURL: rootURL(for: entry))
+        let entity = ModelEntity(mesh: .generateBox(size: [2, 0.2, 2])); root.addChild(entity)
+        let id = UUID(), preparation = UUID()
+        manager.register(entity, model: model, instanceID: id)
+        entity.components.set(PlacementSupportCollision(preparationID: preparation, isReady: true))
+        entity.components.set(WaterPlacementSurface(preparationID: preparation, geometry: try waterTestGeometry()))
+        let helper = Entity(); helper.components.set(WaterSurfaceHitComponent(preparationID: preparation)); entity.addChild(helper)
+        return (model, entity, helper, id)
+    }
+
+    private func rootURL(for entry: AssetManifestEntry) -> URL { root.appendingPathComponent("App Ready USDZ/\(entry.fileName)") }
+
+    func testOrderedHitsSkipSameTileDecorationButNeverForegroundLand() throws {
+        let (manager, buildRoot) = activeManager()
+        let (waterModel, tile, helper, waterID) = try registeredWater(in: manager, root: buildRoot)
+        let boat = Model(entry: try XCTUnwrap(try manifest().first { $0.id == "fishing_boat" }), assetURL: URL(fileURLWithPath: "unused"))
+        let decoration = ModelEntity(mesh: .generateSphere(radius: 0.1)); tile.addChild(decoration)
+        let surface = PlacementSurfaceHit(entity: helper, position: [0, 0.2, 0], normal: [0, 1, 0], distance: 3)
+        let foam = PlacementSurfaceHit(entity: decoration, position: [0, 0.8, 0], normal: [0, 1, 0], distance: 1)
+        func candidate(_ hits: [PlacementSurfaceHit], models: [Model] = []) -> PlacementTargetPolicy.ObjectCandidate? {
+            NativePlacementManager.objectCandidate(from: hits, models: [waterModel] + models, pendingModel: boat, worldManager: manager, cameraPosition: [0, 2, 0])
+        }
+        XCTAssertEqual(candidate([surface, foam])?.instanceID, waterID)
+        XCTAssertEqual(candidate([foam, surface])?.position.y, 0.2)
+        XCTAssertNil(candidate([foam])) // No exact surface hit; do not fall through its convex outline.
+        XCTAssertNil(NativePlacementManager.objectCandidate(from: [surface], models: [waterModel], pendingModel: boat, worldManager: manager, cameraPosition: [0, -1, 0]))
+        let landModel = Model(entry: try XCTUnwrap(try manifest().first { $0.id == "forest_island" }), assetURL: URL(fileURLWithPath: "unused"))
+        let land = ModelEntity(mesh: .generateBox(size: 1)); buildRoot.addChild(land); manager.register(land, model: landModel)
+        land.components.set(PlacementSupportCollision(preparationID: UUID(), isReady: true))
+        let landHit = PlacementSurfaceHit(entity: land, position: [0, 0.4, 0], normal: [0, 1, 0], distance: 2)
+        XCTAssertEqual(candidate([surface, landHit, foam], models: [landModel])?.category, .land)
+        let cliff = PlacementSurfaceHit(entity: land, position: [0, 0.4, 0], normal: [1, 0, 0], distance: 2)
+        XCTAssertNil(candidate([surface, foam, cliff], models: [landModel]))
+        land.components.remove(PlacementSupportCollision.self)
+        XCTAssertNil(candidate([surface, foam, landHit], models: [landModel]))
+        let transient = Entity(); transient.components.set(NonSelectableComponent()); tile.addChild(transient)
+        XCTAssertNil(candidate([.init(entity: transient, position: .zero, normal: [0, 1, 0], distance: 0)]))
+        tile.isEnabled = false
+        XCTAssertNil(candidate([surface]))
+        tile.isEnabled = true
+        // A helper from an older preparation cannot revive targeting.
+        tile.components.set(PlacementSupportCollision(preparationID: UUID(), isReady: true))
+        XCTAssertNil(candidate([surface]))
+        tile.components.set(PlacementSupportCollision(preparationID: UUID(), isReady: false))
+        XCTAssertNil(candidate([surface]))
+        tile.removeFromParent()
+        XCTAssertNil(candidate([surface]))
+    }
+
+    func testWaterCaptureParityOffsetsStalenessAndIndependentRestoredBoats() throws {
+        let (manager, buildRoot) = activeManager()
+        let (_, tile, _, waterID) = try registeredWater(in: manager, root: buildRoot)
+        let surface = try XCTUnwrap(tile.components[WaterPlacementSurface.self] as? WaterPlacementSurface)
+        let boats = try manifest().filter { $0.placementRole == .vehicle && $0.snapBehavior == .water }
+        XCTAssertEqual(boats.count, 5)
+        for entry in boats {
+            let model = Model(entry: entry, assetURL: rootURL(for: entry))
+            model.modelEntity = ModelEntity(mesh: .generateBox(size: [0.8, 0.4, 0.3]))
+            let geometry = try XCTUnwrap(model.preparedPlacementGeometry())
+            for mode in [PlacementMode.free, .grid] {
+                for offset in [-1, 0, 2] {
+                    let settings = PlacementSettings(); settings.selectedModel = model; settings.setPlacementMode(mode)
+                    for _ in 0..<abs(offset) { settings.adjustPendingHeight(offset < 0 ? .lower : .raise) }
+                    let raw = Transform(translation: [0.13, 0.8, -0.17])
+                    let grid = mode == .grid
+                        ? try XCTUnwrap(GridSnapResolver.resolve(rawLocalTransform: raw, footprint: entry.gridFootprint, snapBehavior: entry.snapBehavior, settings: .default, requestedQuarterTurns: 1)).transform
+                        : raw
+                    let contact = try XCTUnwrap(surface.geometry.resolving(grid, supportToBuildRoot: tile.transform.matrix))
+                    let guide = try XCTUnwrap(settings.transformByApplyingPendingHeight(to: contact))
+                    let aligned = try XCTUnwrap(geometry.rootTransform(for: contact))
+                    let registered = try XCTUnwrap(settings.transformByApplyingPendingHeight(to: aligned))
+                    var solution = PendingPlacementSolution(id: UUID(), selectedAssetID: entry.id, rawWorldTransform: matrix_identity_float4x4,
+                                                            rootLocalTransform: guide, targetSource: .placedObject, supportingObjectID: waterID,
+                                                            capturedSurfaceHeight: contact.translation.y, gridCoordinateX: nil, gridCoordinateZ: nil,
+                                                            isValid: true, capturedAt: Date())
+                    solution.preparedModelID = geometry.id; solution.preparedRootTransform = registered
+                    solution.waterSupportSnapshot = .init(instanceID: waterID, preparationID: surface.preparationID, supportTransform: tile.transform.matrix)
+                    settings.publish(solution)
+                    let captured = try XCTUnwrap(settings.capturePlacement(for: model)).solution
+                    XCTAssertTrue(manager.isPlacementSupportValid(source: captured.targetSource, instanceID: waterID, waterSnapshot: captured.waterSupportSnapshot))
+                    let placed = try XCTUnwrap(model.makePlacementEntity(resolvedTransform: try XCTUnwrap(captured.preparedRootTransform), preparationID: try XCTUnwrap(captured.preparedModelID)))
+                    buildRoot.addChild(placed); manager.register(placed, model: model)
+                    XCTAssertEqual(placed.visualBounds(relativeTo: buildRoot).min.y, guide.translation.y, accuracy: 0.00001)
+                    XCTAssertEqual(guide.translation.y, 0.2 + Float(offset) * VerticalAdjustmentConfiguration.stepMeters, accuracy: 0.00001)
+                    let world = try XCTUnwrap(ScenePersistenceHelper.makeWorld(from: manager))
+                    let encoded = try JSONEncoder().encode(world)
+                    XCTAssertFalse(String(decoding: encoded, as: UTF8.self).contains("supportingObjectID"))
+                    XCTAssertFalse(String(decoding: encoded, as: UTF8.self).contains("preparationID"))
+                    let decoded = try JSONDecoder().decode(SavedWorld.self, from: encoded)
+                    XCTAssertEqual(decoded.schemaVersion, 2)
+                    let saved = try XCTUnwrap(decoded.placedAssets.first { $0.catalogAssetID == entry.id })
+                    let restoredRoot = Entity(); restoredRoot.position = [5, 1, -3]
+                    let restored = try XCTUnwrap(model.modelEntity?.clone(recursive: true)); restoredRoot.addChild(restored)
+                    XCTAssertTrue(SavedPlacedAssetRestorer.apply(saved, to: restored, under: restoredRoot))
+                    XCTAssertEqual(restored.transform.matrix.columns.3, placed.transform.matrix.columns.3)
+                    XCTAssertEqual(restored.scale, placed.scale)
+                    XCTAssertEqual(restored.orientation.vector, placed.orientation.vector)
+                    let boatTransform = placed.transform
+                    tile.position.y += 0.1
+                    XCTAssertFalse(manager.isPlacementSupportValid(source: captured.targetSource, instanceID: waterID, waterSnapshot: captured.waterSupportSnapshot))
+                    XCTAssertEqual(placed.transform.matrix.columns.3, boatTransform.matrix.columns.3)
+                    tile.position.y -= 0.1
+                    manager.remove(entity: placed)
+                }
+            }
+        }
+        let survivor = ModelEntity(mesh: .generateBox(size: 0.1)); buildRoot.addChild(survivor)
+        manager.register(survivor, model: Model(entry: boats[0], assetURL: rootURL(for: boats[0])))
+        manager.remove(entity: tile)
+        XCTAssertTrue(survivor.parent === buildRoot)
+        XCTAssertNotNil(manager.placedAssets.values.first { $0.entity === survivor })
+    }
+
+    @MainActor
+    func testSevenBundledWaterSurfacesPrepareAndRemainTargetableAfterRestore() async throws {
+        let entries = try manifest().filter { $0.category == .water && $0.placementRole == .water }
+        let expectedWaterline: [String: Float] = ["calm_low_level_water": 1, "shallow_lagoon_ripples": 0.5,
+                                                "high_tide_ocean_swell": 3, "choppy_storm_seas": 3.5,
+                                                "boiling_magical_springs": 3.5, "swampy_green_bubbling_water": 1.5,
+                                                "turquoise_river": 2]
+        XCTAssertEqual(entries.count, 7)
+        let boat = Model(entry: try XCTUnwrap(try manifest().first { $0.id == "fishing_boat" }), assetURL: URL(fileURLWithPath: "unused"))
+        for entry in entries {
+            let model = Model(entry: entry, assetURL: rootURL(for: entry))
+            let loaded = expectation(description: "Native water import \(entry.id)")
+            model.asyncLoadModelEntity { success, error in XCTAssertTrue(success, String(describing: error)); loaded.fulfill() }
+            await fulfillment(of: [loaded], timeout: 30)
+            let tile = try XCTUnwrap(model.makePlacementEntity(using: Transform(translation: [0, 0.4, 0])))
+            let view = ARView(frame: .zero, cameraMode: .nonAR, automaticallyConfigureSession: false)
+            let anchor = AnchorEntity(world: SIMD3<Float>.zero); view.scene.addAnchor(anchor)
+            let buildRoot = Entity(); anchor.addChild(buildRoot); buildRoot.addChild(tile)
+            let manager = WorldManager(); manager.activate(anchor: anchor, buildRoot: buildRoot); manager.register(tile, model: model)
+            let tileReady = await PlacementCollisionGeometry.prepareSupport(tile, water: true)
+            XCTAssertTrue(tileReady)
+            let surface = try XCTUnwrap(tile.components[WaterPlacementSurface.self] as? WaterPlacementSurface)
+            let expected = tile.convert(position: [0, try XCTUnwrap(expectedWaterline[entry.id]), 0], to: buildRoot).y
+            XCTAssertEqual(try XCTUnwrap(surface.geometry.height(at: [tile.position.x, tile.position.z], supportToBuildRoot: tile.transform.matrix)), expected, accuracy: 0.0001, entry.id)
+            if entry.id == "boiling_magical_springs" {
+                let outer = tile.convert(position: [14, 2.5, 0], to: buildRoot)
+                XCTAssertEqual(try XCTUnwrap(surface.geometry.height(at: [outer.x, outer.z], supportToBuildRoot: tile.transform.matrix)), outer.y, accuracy: 0.0001)
+            }
+            let saved = SavedPlacedAsset(id: UUID(), catalogAssetID: entry.id, assetFileName: entry.fileName, displayName: entry.displayName,
+                                         category: entry.category, localTransform: CodableTransform(tile.transform))
+            tile.removeFromParent()
+            let restored = try XCTUnwrap(model.modelEntity?.clone(recursive: true)); buildRoot.addChild(restored)
+            XCTAssertTrue(SavedPlacedAssetRestorer.apply(saved, to: restored, under: buildRoot))
+            manager.register(restored, model: model, instanceID: saved.id)
+            let restoredReady = await PlacementCollisionGeometry.prepareSupport(restored, water: true)
+            XCTAssertTrue(restoredReady)
+            let origin = SIMD3<Float>(restored.position.x, expected + 2, restored.position.z)
+            let hits = view.scene.raycast(origin: origin, direction: [0, -1, 0], length: 10, query: .all).map {
+                PlacementSurfaceHit(entity: $0.entity, position: $0.position, normal: $0.normal, distance: $0.distance)
+            }
+            let candidate = try XCTUnwrap(NativePlacementManager.objectCandidate(from: hits, models: [model], pendingModel: boat, worldManager: manager, cameraPosition: origin), entry.id)
+            XCTAssertEqual(candidate.instanceID, saved.id)
+            XCTAssertTrue(candidate.isWaterSurface)
+            XCTAssertEqual(candidate.position.y, expected, accuracy: 0.0001, entry.id)
+            let surfaceHit = try XCTUnwrap(hits.first { $0.entity.components[WaterSurfaceHitComponent.self] != nil })
+            XCTAssertNotNil(PlacedObjectResolver.registeredRoot(from: surfaceHit.entity, buildRoot: buildRoot))
+        }
+    }
+
+
+    @MainActor
+    func testMetadataPreparationEntryPointRunsForNewAndRestoredWaterOnly() async throws {
+        let entry = try XCTUnwrap(try manifest().first { $0.id == "calm_low_level_water" })
+        let model = Model(entry: entry, assetURL: rootURL(for: entry))
+        let root = Entity()
+        for restored in [false, true] {
+            let tile = ModelEntity(mesh: .generateBox(size: [2, 0.2, 2])); root.addChild(tile)
+            if restored {
+                let saved = SavedPlacedAsset(id: UUID(), catalogAssetID: entry.id, assetFileName: entry.fileName,
+                                             displayName: entry.displayName, category: entry.category,
+                                             localTransform: CodableTransform(Transform(scale: [0.7, 1.2, 0.7], rotation: simd_quatf(angle: 0, axis: [0, 1, 0]), translation: [0.1, 0.4, -0.2])))
+                XCTAssertTrue(SavedPlacedAssetRestorer.apply(saved, to: tile, under: root))
+            }
+            let before = tile.transform.matrix
+            PlacementCollisionGeometry.prepare(tile, category: model.category, role: model.placementRole)
+            for _ in 0..<1000 {
+                if (tile.components[PlacementSupportCollision.self] as? PlacementSupportCollision)?.isReady == true { break }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            XCTAssertTrue((tile.components[PlacementSupportCollision.self] as? PlacementSupportCollision)?.isReady == true)
+            XCTAssertNotNil(tile.components[WaterPlacementSurface.self])
+            XCTAssertEqual(tile.transform.matrix.columns.3, before.columns.3)
+            XCTAssertEqual(tile.transform.matrix.columns.0, before.columns.0)
+            tile.removeFromParent()
+        }
+        let coral = ModelEntity(mesh: .generateBox(size: 1)); root.addChild(coral)
+        PlacementCollisionGeometry.prepare(coral, category: .plants, role: .plant)
+        XCTAssertNil(coral.components[PlacementSupportCollision.self])
+        XCTAssertNil(coral.components[WaterPlacementSurface.self])
+    }
+
 }
