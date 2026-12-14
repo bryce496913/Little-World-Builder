@@ -1,5 +1,7 @@
 # Register the 37 existing asset pairs
 
+Historical PR #61 handoff (64 entries). The four formerly thumbnail-only models were subsequently supplied and registered; see [Four additional structures](FourStructureRegistration.md) for the current 68-entry catalog and device checklist.
+
 ## Reviewed baseline and scope
 
 Reviewed and implemented from `main` at `cd62fae3e79615f5489ba28681015a3a123cd9b6` (More Assets), matching remote main at the start of this pass. Branch: `codex/register-37-assets`. The older `codex/world-save-confirmation` checkout at `a3e38d2` has unrelated edits and is preserved in its original worktree. This work uses a separate clean baseline worktree.
@@ -67,7 +69,7 @@ Each stem maps exactly to `App Ready USDZ/<stem>.usdz` and `Thumbnails/<stem>.pn
 
 ## Thumbnail-only files: Bryce follow-up
 
-`ancient_stone_ruins.png`, `watch_tower.png`, `well.png`, and `windmill.png` are present but their corresponding app-ready USDZs are absent. They are deliberately unregistered and left untouched. Bryce must supply matching models before a later registration pass; do not substitute another model or rename these thumbnails.
+`ancient_stone_ruins.png`, `watch_tower.png`, `well.png`, and `windmill.png` are present but their corresponding app-ready USDZs are absent. They were deliberately unregistered in PR #61. The subsequent `3f409d8` asset commit supplied the exact models; [FourStructureRegistration.md](FourStructureRegistration.md) records their registration. No binary was renamed or substituted.
 
 ## Validation and build handoff
 

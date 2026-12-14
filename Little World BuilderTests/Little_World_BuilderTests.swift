@@ -584,7 +584,7 @@ final class Little_World_BuilderTests: XCTestCase {
 
     func testManifestIsCompleteUniqueAndValid() throws {
         let entries=try manifest(); XCTAssertFalse(entries.isEmpty)
-        XCTAssertEqual(entries.count, 64)
+        XCTAssertEqual(entries.count, 68)
         XCTAssertEqual(Set(entries.map(\.id)).count,entries.count); XCTAssertEqual(Set(entries.map(\.fileName)).count,entries.count)
         for entry in entries { XCTAssertTrue(entry.validationErrors.isEmpty,"\(entry.id): \(entry.validationErrors)"); XCTAssertNotNil(ModelCategory(rawValue:entry.category.rawValue)); XCTAssertTrue(entry.defaultScale.isFinite); XCTAssertNotNil(entry.rotationXDegrees,"\(entry.id): rotation must be explicit"); XCTAssertTrue(entry.rotationXDegrees?.isFinite ?? false); XCTAssertGreaterThan(entry.defaultScale,0); XCTAssertGreaterThan(entry.gridFootprint.width,0); XCTAssertGreaterThan(entry.gridFootprint.depth,0); XCTAssertEqual((entry.fileName as NSString).deletingPathExtension,(entry.thumbnailFileName as NSString).deletingPathExtension,"\(entry.id): thumbnail must match USDZ basename") }
         let bundled=try FileManager.default.contentsOfDirectory(at:root.appendingPathComponent("App Ready USDZ"),includingPropertiesForKeys:nil).filter{$0.pathExtension=="usdz"}
@@ -672,21 +672,45 @@ final class Little_World_BuilderTests: XCTestCase {
             XCTAssertFalse(PlacementTargetPolicy.isSupportCapable(category: entry.category, placementRole: entry.placementRole), expected.id)
             XCTAssertLessThan(0.18 * Float(max(expected.width, expected.depth)) * expected.scale, 0.54, expected.id)
         }
-        let files = Set(entries.values.map(\.fileName))
-        for stem in ["ancient_stone_ruins", "watch_tower", "well", "windmill"] {
-            XCTAssertFalse(files.contains("\(stem).usdz"))
-            XCTAssertNil(entries[stem])
+    }
+
+    private var additionalStructureAssets: [NewCatalogAsset] { [
+        .init(id: "ancient_stone_ruins", stem: "ancient_stone_ruins", name: "Ancient Stone Ruins", category: .structures, role: .structure, snap: .ground, width: 2, depth: 2, scale: 0.65, authoredExtents: [0.007107454, 0.00623, 0.00545127]),
+        .init(id: "watch_tower", stem: "watch_tower", name: "Watch Tower", category: .structures, role: .structure, snap: .ground, width: 1, depth: 1, scale: 1.1, authoredExtents: [0.00374, 0.010825, 0.00362746]),
+        .init(id: "well", stem: "well", name: "Well", category: .structures, role: .structure, snap: .ground, width: 1, depth: 1, scale: 0.55, authoredExtents: [0.00257045, 0.00299, 0.00253573]),
+        .init(id: "windmill", stem: "windmill", name: "Windmill", category: .structures, role: .structure, snap: .ground, width: 2, depth: 2, scale: 0.65, authoredExtents: [0.00537264, 0.01049378, 0.00828757]),
+    ] }
+
+    func testFourAdditionalStructuresAreRegisteredWithExactPairsAndMetadata() throws {
+        let entries = Dictionary(uniqueKeysWithValues: try manifest().map { ($0.id, $0) })
+        XCTAssertEqual(additionalStructureAssets.count, 4)
+        XCTAssertEqual(Set(additionalStructureAssets.map(\.id)).count, 4)
+        for expected in additionalStructureAssets {
+            let entry = try XCTUnwrap(entries[expected.id], expected.id)
+            XCTAssertEqual(entry.fileName, "\(expected.stem).usdz")
+            XCTAssertEqual(entry.thumbnailFileName, "\(expected.stem).png")
+            XCTAssertEqual(entry.displayName, expected.name)
+            XCTAssertEqual(entry.category, .structures)
+            XCTAssertEqual(entry.placementRole, .structure)
+            XCTAssertEqual(entry.snapBehavior, .ground)
+            XCTAssertEqual(entry.rotationXDegrees, 0)
+            XCTAssertEqual(entry.gridFootprint, GridFootprint(width: expected.width, depth: expected.depth))
+            XCTAssertEqual(entry.defaultScale, expected.scale)
+            XCTAssertFalse(PlacementTargetPolicy.isSupportCapable(category: entry.category, placementRole: entry.placementRole))
+            let target = 0.18 * Float(max(expected.width, expected.depth)) * expected.scale
+            XCTAssertGreaterThan(target, 0.09)
+            XCTAssertLessThan(target, 0.54)
         }
     }
 
-    func testAppBundleResolvesAll64ExactCatalogResources() throws {
+    func testAppBundleResolvesAll68ExactCatalogResources() throws {
         let bundle = Bundle.main
         let url = try XCTUnwrap(bundle.url(forResource: "AssetManifest", withExtension: "json"))
         let entries = try AssetManifestLoader.decode(Data(contentsOf: url))
-        XCTAssertEqual(entries.count, 64)
+        XCTAssertEqual(entries.count, 68)
         let catalog = ModelsViewModel()
         catalog.fetchData(bundle: bundle)
-        XCTAssertEqual(catalog.models.count, 64)
+        XCTAssertEqual(catalog.models.count, 68)
         for entry in entries {
             XCTAssertNotNil(bundle.url(forResource: (entry.fileName as NSString).deletingPathExtension,
                                        withExtension: "usdz", subdirectory: "App Ready USDZ"), entry.id)
@@ -699,9 +723,9 @@ final class Little_World_BuilderTests: XCTestCase {
     }
 
     @MainActor
-    func testNewModelsLoadPrepareAndRestoreThroughExistingPath() async throws {
+    func testAll41AddedModelsLoadPrepareAndRestoreThroughExistingPath() async throws {
         let entries = Dictionary(uniqueKeysWithValues: try manifest().map { ($0.id, $0) })
-        for expected in newCatalogAssets {
+        for expected in newCatalogAssets + additionalStructureAssets {
             let entry = try XCTUnwrap(entries[expected.id])
             let model = Model(entry: entry, assetURL: root.appendingPathComponent("App Ready USDZ/\(entry.fileName)"))
             let loaded = expectation(description: "Load \(entry.id) through ModelEntity.loadModelAsync")

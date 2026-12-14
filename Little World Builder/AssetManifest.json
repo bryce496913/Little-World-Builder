@@ -958,5 +958,65 @@
     },
     "snapBehavior": "ground",
     "rotationXDegrees": 0.0
+  },
+  {
+    "id": "ancient_stone_ruins",
+    "fileName": "ancient_stone_ruins.usdz",
+    "displayName": "Ancient Stone Ruins",
+    "category": "structures",
+    "thumbnailFileName": "ancient_stone_ruins.png",
+    "defaultScale": 0.65,
+    "placementRole": "structure",
+    "gridFootprint": {
+      "width": 2,
+      "depth": 2
+    },
+    "snapBehavior": "ground",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "watch_tower",
+    "fileName": "watch_tower.usdz",
+    "displayName": "Watch Tower",
+    "category": "structures",
+    "thumbnailFileName": "watch_tower.png",
+    "defaultScale": 1.1,
+    "placementRole": "structure",
+    "gridFootprint": {
+      "width": 1,
+      "depth": 1
+    },
+    "snapBehavior": "ground",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "well",
+    "fileName": "well.usdz",
+    "displayName": "Well",
+    "category": "structures",
+    "thumbnailFileName": "well.png",
+    "defaultScale": 0.55,
+    "placementRole": "structure",
+    "gridFootprint": {
+      "width": 1,
+      "depth": 1
+    },
+    "snapBehavior": "ground",
+    "rotationXDegrees": 0.0
+  },
+  {
+    "id": "windmill",
+    "fileName": "windmill.usdz",
+    "displayName": "Windmill",
+    "category": "structures",
+    "thumbnailFileName": "windmill.png",
+    "defaultScale": 0.65,
+    "placementRole": "structure",
+    "gridFootprint": {
+      "width": 2,
+      "depth": 2
+    },
+    "snapBehavior": "ground",
+    "rotationXDegrees": 0.0
   }
 ]
