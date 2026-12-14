@@ -23,6 +23,7 @@ struct PendingPlacementSolution {
     let gridCoordinateZ: Int?
     let isValid: Bool
     let capturedAt: Date
+    var waterSupportSnapshot: WaterPlacementSnapshot? = nil
     var preparedModelID: UUID? = nil
     var preparedRootTransform: Transform? = nil
 #if DEBUG

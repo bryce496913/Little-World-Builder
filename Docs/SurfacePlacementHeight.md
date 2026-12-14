@@ -1,5 +1,7 @@
 # Ground placement on multilevel islands
 
+The land-placement behavior documented here is preserved. The subsequent boat-only water targeting extension, including final-point Grid waterline evaluation, is documented in [BoatWaterPlacement.md](BoatWaterPlacement.md).
+
 ## Scope and platform decision
 
 This pass targets iOS 18.0 as explicitly requested. The project, app, and unit-test Debug/Release deployment settings are 18.0; the UI-test target inherits that project setting. Eligible land/base supports use `ShapeResource.generateStaticMesh(from:)`, available on iOS 18.0. The earlier custom ray/triangle tree is removed from this local patch. No application team, bundle identifier, schema, asset files, or grid dimensions change.

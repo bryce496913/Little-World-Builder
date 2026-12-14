@@ -42,7 +42,8 @@ struct ARViewContainer: UIViewRepresentable {
                                              isPlacementActive: placementSettings.selectedModel != nil || isPlacingWorld,
                                              alignment: requiresHorizontalSurface ? .horizontal : .any,
                                              purpose: isPlacingWorld ? .savedWorldRoot : .newAsset,
-                                             models: modelsViewModel.models)
+                                             models: modelsViewModel.models, pendingModel: placementSettings.selectedModel,
+                                             worldManager: worldManager)
         placementSettings.isPlacementAvailable=arView.nativePlacementManager.isPlacementAvailable
         placementSettings.placementStatusMessage=placementSettings.isPlacementAvailable ? "Ready to place" : "Scan a surface"
         updateGridPreview(in: arView)
@@ -73,7 +74,7 @@ struct ARViewContainer: UIViewRepresentable {
             placementSettings.publish(nil); arView.gridVisuals.hidePreview(); return
         }
         let rawLocal = Transform(matrix: localMatrix)
-        let result: GridSnapResult
+        var result: GridSnapResult
         if placementSettings.placementMode == .grid {
             guard let snapped = GridSnapResolver.resolve(rawLocalTransform: rawLocal, footprint: model.gridFootprint,
                                                          snapBehavior: model.snapBehavior, settings: placementSettings.gridSettings,
@@ -91,6 +92,28 @@ struct ARViewContainer: UIViewRepresentable {
             result = GridSnapResult(transform: rawLocal, effectiveFootprint: model.gridFootprint, gridCoordinateX: 0, gridCoordinateZ: 0)
             arView.gridVisuals.hideGrid()
         }
+        var waterSnapshot: WaterPlacementSnapshot?
+        if target.isWaterSurface {
+            guard let buildRoot = worldManager.buildRoot, let supportID = target.supportingObjectID,
+                  let support = worldManager.entity(for: supportID), support.parent === buildRoot,
+                  let surface = support.components[WaterPlacementSurface.self] as? WaterPlacementSurface,
+                  let ready = support.components[PlacementSupportCollision.self] as? PlacementSupportCollision,
+                  ready.isReady, ready.preparationID == surface.preparationID,
+                  let contact = surface.geometry.resolving(result.transform, supportToBuildRoot: support.transformMatrix(relativeTo: buildRoot)) else {
+                placementSettings.publish(nil)
+                placementSettings.isPlacementAvailable = false
+                placementSettings.placementStatusMessage = "Move boat inside water surface"
+                arView.nativePlacementManager.updateIndicator(worldTransform: nil)
+                arView.gridVisuals.hidePreview()
+                return
+            }
+            // Grid changes X/Z first. Re-evaluate coverage and the local waterline there, before
+            // bottom alignment or the explicit height offset. Outside the tile is invalid, not floor.
+            result = GridSnapResult(transform: contact, effectiveFootprint: result.effectiveFootprint,
+                                    gridCoordinateX: result.gridCoordinateX, gridCoordinateZ: result.gridCoordinateZ)
+            waterSnapshot = WaterPlacementSnapshot(instanceID: supportID, preparationID: surface.preparationID,
+                                                   supportTransform: support.transform.matrix)
+        }
         guard let finalTransform = placementSettings.transformByApplyingPendingHeight(to: result.transform) else {
             placementSettings.publish(nil); arView.gridVisuals.hidePreview(); return
         }
@@ -103,15 +126,16 @@ struct ARViewContainer: UIViewRepresentable {
         var solution = PendingPlacementSolution(id: UUID(), selectedAssetID: model.id,
                                                 rawWorldTransform: rawWorld, rootLocalTransform: finalTransform,
                                                 targetSource: target.source, supportingObjectID: target.supportingObjectID,
-                                                capturedSurfaceHeight: rawLocal.translation.y,
+                                                capturedSurfaceHeight: result.transform.translation.y,
                                                 gridCoordinateX: placementSettings.placementMode == .grid ? result.gridCoordinateX : nil,
                                                 gridCoordinateZ: placementSettings.placementMode == .grid ? result.gridCoordinateZ : nil,
                                                 isValid: true, capturedAt: Date())
+        solution.waterSupportSnapshot = waterSnapshot
         solution.preparedModelID = geometry.id
         solution.preparedRootTransform = modelRootTransform
 #if DEBUG
         var diagnostics = arView.nativePlacementManager.heightDiagnostics
-        diagnostics?.hitLocalPosition = rawLocal.translation
+        diagnostics?.hitLocalPosition = target.isWaterSurface ? result.transform.translation : rawLocal.translation
         if let collision = diagnostics?.collisionWorldPosition {
             let localCollision = simd_inverse(rootWorld) * SIMD4<Float>(collision, 1)
             diagnostics?.collisionLocalPosition = SIMD3(localCollision.x, localCollision.y, localCollision.z)
@@ -120,6 +144,7 @@ struct ARViewContainer: UIViewRepresentable {
         solution.heightDiagnostics = diagnostics
 #endif
         placementSettings.publish(solution)
+        if target.isWaterSurface { arView.nativePlacementManager.updateIndicator(worldTransform: rootWorld * finalTransform.matrix) }
         arView.gridVisuals.showPreview(result: finalResult, settings: placementSettings.gridSettings,
                                        visualBounds: model.normalizedHorizontalVisualBounds(), footprint: model.gridFootprint, showsFootprint: placementSettings.placementMode == .grid,
                                        root: worldManager.buildRoot, rootWorldTransform: rootWorld, in: arView)
@@ -132,7 +157,8 @@ struct ARViewContainer: UIViewRepresentable {
         guard solution.canConfirm(assetID: model.id),
               placementSettings.pendingPlacementSolution?.id == solution.id,
               placementSettings.selectedModel?.id == model.id,
-              worldManager.isPlacementSupportValid(source: solution.targetSource, instanceID: solution.supportingObjectID),
+              worldManager.isPlacementSupportValid(source: solution.targetSource, instanceID: solution.supportingObjectID,
+                                                    waterSnapshot: solution.waterSupportSnapshot),
               let preparationID = solution.preparedModelID,
               let capturedRootTransform = solution.preparedRootTransform,
               let clone=model.makePlacementEntity(resolvedTransform: capturedRootTransform, preparationID: preparationID) else { print("Placement Error: stale or mismatched placement for \(model.id)"); return }

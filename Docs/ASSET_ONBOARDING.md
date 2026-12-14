@@ -12,7 +12,7 @@ Codex passes must be text-only: Codex may update the manifest, Swift source, doc
 6. Choose an explicit category and placement role.
 7. Set a finite, positive default scale (normally `1.0`). The app first normalizes the asset's largest visual dimension to `0.18 m` per grid-footprint cell, then applies `defaultScale` once as a final display-size multiplier. For example, `0.5` renders at half the normalized size; it is not an authoring-unit correction.
 8. Set positive integer grid-footprint width and depth.
-9. Choose `ground`, `water`, `floating`, or `free` snap behavior. Ground and water currently share the build-root plane; floating preserves raycast height and free bypasses grid snapping.
+9. Choose `ground`, `water`, `floating`, or `free` snap behavior. Snap metadata resolves placement after a target is found. Land/base objects remain supports for normal placement; prepared water/water objects additionally support vehicle-role, water-snapping assets only. Water Grid placement rechecks the final snapped point against the actual waterline footprint. Floating preserves target height and free bypasses grid snapping. See `Docs/BoatWaterPlacement.md` for the current seven-tile surface contract and pending device checks.
 10. After manually adding or moving binary files, run `python3 Scripts/validate_assets.py`.
 11. Build the app and manually place the asset using free placement.
 12. Save the world, restore it at another surface, and confirm the layout round trip.

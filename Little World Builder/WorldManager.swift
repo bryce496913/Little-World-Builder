@@ -50,11 +50,17 @@ final class WorldManager: ObservableObject {
     }
     func entity(for instanceID: UUID) -> ModelEntity? { record(for: instanceID)?.entity }
 
-    func isPlacementSupportValid(source: PlacementTargetSource, instanceID: UUID?) -> Bool {
-        if source == .arPlane { return instanceID == nil }
+    func isPlacementSupportValid(source: PlacementTargetSource, instanceID: UUID?, waterSnapshot: WaterPlacementSnapshot? = nil) -> Bool {
+        if source == .arPlane { return instanceID == nil && waterSnapshot == nil }
         guard let instanceID, let entity = entity(for: instanceID), let buildRoot else { return false }
-        return entity.parent === buildRoot && entity.isEnabled
-            && (entity.components[PlacementSupportCollision.self] as? PlacementSupportCollision)?.isReady == true
+        guard entity.parent === buildRoot, entity.isEnabled,
+              let ready = entity.components[PlacementSupportCollision.self] as? PlacementSupportCollision,
+              ready.isReady else { return false }
+        if let waterSnapshot {
+            return waterSnapshot.instanceID == instanceID && waterSnapshot.preparationID == ready.preparationID
+                && waterSnapshot.isCurrent(entity)
+        }
+        return true
     }
 
     @discardableResult

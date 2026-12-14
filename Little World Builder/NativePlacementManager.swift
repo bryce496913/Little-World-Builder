@@ -13,6 +13,7 @@ struct PlacementTarget {
     let surfaceNormal: SIMD3<Float>
     let source: PlacementTargetSource
     let supportingObjectID: UUID?
+    var isWaterSurface: Bool = false
 }
 
 enum PlacementQueryPurpose: Equatable {
@@ -32,19 +33,31 @@ enum PlacementTargetPolicy {
         let instanceID: UUID
         let category: ModelCategory?
         let placementRole: PlacementRole?
+        var isWaterSurface: Bool = false
     }
 
-    static func isSupportCapable(category: ModelCategory?, placementRole: PlacementRole?) -> Bool {
-        // The existing manifest identifies islands consistently as land/base. Other roles are
-        // intentionally excluded until the manifest can explicitly mark support-capable structures.
-        category == .land && placementRole == .base
+    static func isWaterSupport(category: ModelCategory?, placementRole: PlacementRole?) -> Bool {
+        category == .water && placementRole == .water
     }
 
-    static func objectTarget(from candidate: ObjectCandidate?) -> PlacementTarget? {
+    static func targetsWater(role: PlacementRole?, snap: SnapBehavior?) -> Bool {
+        role == .vehicle && snap == .water
+    }
+
+    static func isSupportCapable(category: ModelCategory?, placementRole: PlacementRole?,
+                                 pendingRole: PlacementRole? = nil, pendingSnap: SnapBehavior? = nil) -> Bool {
+        (category == .land && placementRole == .base)
+            || (isWaterSupport(category: category, placementRole: placementRole)
+                && targetsWater(role: pendingRole, snap: pendingSnap))
+    }
+
+    static func objectTarget(from candidate: ObjectCandidate?, pendingRole: PlacementRole? = nil,
+                             pendingSnap: SnapBehavior? = nil) -> PlacementTarget? {
         guard let candidate,
-              isSupportCapable(category: candidate.category, placementRole: candidate.placementRole),
-              candidate.position.allFinite,
-              candidate.normal.allFinite else { return nil }
+              isSupportCapable(category: candidate.category, placementRole: candidate.placementRole,
+                               pendingRole: pendingRole, pendingSnap: pendingSnap),
+              (!isWaterSupport(category: candidate.category, placementRole: candidate.placementRole) || candidate.isWaterSurface),
+              candidate.position.allFinite, candidate.normal.allFinite else { return nil }
         let length = simd_length(candidate.normal)
         guard length.isFinite, length > 0 else { return nil }
         let normal = candidate.normal / length
@@ -53,14 +66,15 @@ enum PlacementTargetPolicy {
                                worldTransform: candidate.worldTransform,
                                surfaceNormal: normal,
                                source: .placedObject,
-                               supportingObjectID: candidate.instanceID)
+                               supportingObjectID: candidate.instanceID, isWaterSurface: candidate.isWaterSurface)
     }
 
     static func select(purpose: PlacementQueryPurpose = .newAsset,
                        objectCandidate: ObjectCandidate?,
-                       planeTarget: PlacementTarget?) -> PlacementTarget? {
+                       planeTarget: PlacementTarget?, pendingRole: PlacementRole? = nil,
+                       pendingSnap: SnapBehavior? = nil) -> PlacementTarget? {
         guard purpose == .newAsset else { return planeTarget }
-        return objectTarget(from: objectCandidate) ?? planeTarget
+        return objectTarget(from: objectCandidate, pendingRole: pendingRole, pendingSnap: pendingSnap) ?? planeTarget
     }
 }
 
@@ -73,7 +87,7 @@ enum PlacedObjectResolver {
         guard let buildRoot else { return nil }
         var current: Entity? = hitEntity
         while let entity = current, entity !== buildRoot {
-            if entity.components[NonSelectableComponent.self] != nil { return nil }
+            if !entity.isEnabled || entity.components[NonSelectableComponent.self] != nil { return nil }
             if let component = entity.components[LocalModelComponent.self] as? LocalModelComponent {
                 var ancestor = entity.parent
                 while let candidate = ancestor {
@@ -114,7 +128,7 @@ final class NativePlacementManager {
                 isPlacementActive: Bool,
                 alignment: ARRaycastQuery.TargetAlignment,
                 purpose: PlacementQueryPurpose,
-                models: [Model]) {
+                models: [Model], pendingModel: Model?, worldManager: WorldManager) {
 #if DEBUG
         heightDiagnostics = nil
 #endif
@@ -122,12 +136,13 @@ final class NativePlacementManager {
 
         let center = CGPoint(x: arView.bounds.midX, y: arView.bounds.midY)
         let objectCandidate = purpose == .newAsset
-            ? placedObjectCandidate(at: center, in: arView, models: models)
+            ? placedObjectCandidate(at: center, in: arView, models: models, pendingModel: pendingModel, worldManager: worldManager)
             : nil
         let planeTarget = realWorldPlaneTarget(at: center, in: arView, alignment: alignment)
         placementTarget = PlacementTargetPolicy.select(purpose: purpose,
                                                        objectCandidate: objectCandidate,
-                                                       planeTarget: planeTarget)
+                                                       planeTarget: planeTarget, pendingRole: pendingModel?.placementRole,
+                                                       pendingSnap: pendingModel?.snapBehavior)
 
         guard let placementTarget else { clearTarget(); return }
 #if DEBUG
@@ -136,6 +151,13 @@ final class NativePlacementManager {
         heightDiagnostics?.hitWorldNormal = placementTarget.surfaceNormal
 #endif
         indicator.transform.matrix = placementTarget.worldTransform
+        indicator.isEnabled = true
+    }
+
+    /// Water's visible guide follows the captured resolved contact, including Grid and user height.
+    func updateIndicator(worldTransform: simd_float4x4?) {
+        guard let worldTransform else { indicator.isEnabled = false; return }
+        indicator.transform.matrix = worldTransform
         indicator.isEnabled = true
     }
 
@@ -151,32 +173,65 @@ final class NativePlacementManager {
         return nil
     }
 
-    private func placedObjectCandidate(at point: CGPoint, in arView: ARView, models: [Model]) -> PlacementTargetPolicy.ObjectCandidate? {
-        guard let hit = arView.hitTest(point, query: .nearest).first,
-              let resolved = Self.registeredRoot(from: hit.entity),
-              resolved.entity.isEnabled,
-              let model = models.first(where: { $0.id == resolved.component.catalogAssetID }),
-              PlacementTargetPolicy.isSupportCapable(category: model.category, placementRole: model.placementRole),
-              (resolved.entity.components[PlacementSupportCollision.self] as? PlacementSupportCollision)?.isReady == true else { return nil }
-
+    private func placedObjectCandidate(at point: CGPoint, in arView: ARView, models: [Model],
+                                       pendingModel: Model?, worldManager: WorldManager) -> PlacementTargetPolicy.ObjectCandidate? {
+        let hits = arView.hitTest(point, query: .all).map {
+            PlacementSurfaceHit(entity: $0.entity, position: $0.position, normal: $0.normal, distance: $0.distance)
+        }
+        guard let candidate = Self.objectCandidate(from: hits, models: models, pendingModel: pendingModel,
+                                                   worldManager: worldManager, cameraPosition: arView.cameraTransform.translation) else { return nil }
 #if DEBUG
-        let bounds = resolved.entity.visualBounds(relativeTo: resolved.entity.parent)
-        heightDiagnostics = PlacementHeightDiagnostics(supportingAssetID: model.id,
-                                                       collisionWorldPosition: hit.position,
-                                                       collisionWorldNormal: hit.normal,
-                                                       supportingBoundsY: [bounds.min.y, bounds.max.y])
+        if let support = worldManager.entity(for: candidate.instanceID) {
+            let bounds = support.visualBounds(relativeTo: support.parent)
+            heightDiagnostics = PlacementHeightDiagnostics(supportingAssetID: models.first { $0.id == (support.components[LocalModelComponent.self] as? LocalModelComponent)?.catalogAssetID }?.id,
+                                                           collisionWorldPosition: candidate.position, collisionWorldNormal: candidate.normal,
+                                                           supportingBoundsY: [bounds.min.y, bounds.max.y])
+        }
 #endif
-        // Eligible supports receive native static triangle-mesh collisions during preparation.
-        // Capture this exact local surface hit; no support bounds or second query supplies Y.
-        let position = hit.position
+        return candidate
+    }
+
+    /// Distance order is authoritative. Only decoration on a ready water tile is skipped for a boat;
+    /// foreground land (including a rejected side face) still blocks water behind it.
+    static func objectCandidate(from hits: [PlacementSurfaceHit], models: [Model], pendingModel: Model?,
+                                worldManager: WorldManager, cameraPosition: SIMD3<Float>) -> PlacementTargetPolicy.ObjectCandidate? {
+        for hit in hits.sorted(by: { $0.distance < $1.distance }) {
+            guard let resolved = PlacedObjectResolver.registeredRoot(from: hit.entity, buildRoot: worldManager.buildRoot),
+                  resolved.entity.parent === worldManager.buildRoot,
+                  worldManager.entity(for: resolved.component.instanceID) === resolved.entity,
+                  let model = models.first(where: { $0.id == resolved.component.catalogAssetID }) else { continue }
+            let water = PlacementTargetPolicy.isWaterSupport(category: model.category, placementRole: model.placementRole)
+            let land = PlacementTargetPolicy.isSupportCapable(category: model.category, placementRole: model.placementRole)
+            guard land || (water && PlacementTargetPolicy.targetsWater(role: pendingModel?.placementRole, snap: pendingModel?.snapBehavior)) else { return nil }
+            guard let ready = resolved.entity.components[PlacementSupportCollision.self] as? PlacementSupportCollision,
+                  ready.isReady else {
+                if land { return nil } // Unready foreground land must not reveal hidden water.
+                continue
+            }
+            if water {
+                // Convex selection collisions, underside, wave crests and bubbles are not waterline hits.
+                guard let prepared = resolved.entity.components[WaterPlacementSurface.self] as? WaterPlacementSurface,
+                      prepared.preparationID == ready.preparationID,
+                      let surface = hit.entity.components[WaterSurfaceHitComponent.self] as? WaterSurfaceHitComponent,
+                      surface.preparationID == ready.preparationID,
+                      simd_dot(hit.normal, hit.position - cameraPosition) < 0 else { continue }
+            }
+            let candidate = PlacementTargetPolicy.ObjectCandidate(position: hit.position, normal: hit.normal,
+                                                                  worldTransform: translatedMatrix(hit.position),
+                                                                  instanceID: resolved.component.instanceID,
+                                                                  category: model.category, placementRole: model.placementRole,
+                                                                  isWaterSurface: water)
+            // Stop at foreground geometry even if the normal or metadata makes it ineligible.
+            return PlacementTargetPolicy.objectTarget(from: candidate, pendingRole: pendingModel?.placementRole,
+                                                       pendingSnap: pendingModel?.snapBehavior) == nil ? nil : candidate
+        }
+        return nil
+    }
+
+    private static func translatedMatrix(_ position: SIMD3<Float>) -> simd_float4x4 {
         var transform = matrix_identity_float4x4
         transform.columns.3 = SIMD4<Float>(position, 1)
-        return .init(position: position,
-                     normal: hit.normal,
-                     worldTransform: transform,
-                     instanceID: resolved.component.instanceID,
-                     category: model.category,
-                     placementRole: model.placementRole)
+        return transform
     }
 
     private func realWorldPlaneTarget(at point: CGPoint, in arView: ARView, alignment: ARRaycastQuery.TargetAlignment) -> PlacementTarget? {
@@ -345,18 +400,19 @@ struct PlacementSupportCollision: Component {
 enum PlacementCollisionGeometry {
     static func prepare(_ entity: Entity, category: ModelCategory, role: PlacementRole) {
         entity.generateCollisionShapes(recursive: true)
-        guard PlacementTargetPolicy.isSupportCapable(category: category, placementRole: role) else { return }
+        let water = PlacementTargetPolicy.isWaterSupport(category: category, placementRole: role)
+        guard water || PlacementTargetPolicy.isSupportCapable(category: category, placementRole: role) else { return }
         let id = UUID()
         entity.components.set(PlacementSupportCollision(preparationID: id, isReady: false))
         Task { @MainActor [weak entity] in
             guard let entity else { return }
-            _ = await prepareSupport(entity, preparationID: id)
+            _ = await prepareSupport(entity, preparationID: id, water: water)
         }
     }
 
     @MainActor
     @discardableResult
-    static func prepareSupport(_ root: Entity, preparationID: UUID = UUID()) async -> Bool {
+    static func prepareSupport(_ root: Entity, preparationID: UUID = UUID(), water: Bool = false) async -> Bool {
         if root.components[PlacementSupportCollision.self] == nil {
             root.components.set(PlacementSupportCollision(preparationID: preparationID, isReady: false))
         }
@@ -364,13 +420,17 @@ enum PlacementCollisionGeometry {
               let parent = root.parent else { return false }
         var nodes: [Entity] = []
         @MainActor func collect(_ entity: Entity) {
-            guard entity.isEnabled, entity.components[NonSelectableComponent.self] == nil else { return }
+            guard entity.isEnabled, entity.components[NonSelectableComponent.self] == nil,
+                  entity.components[WaterSurfaceHitComponent.self] == nil else { return }
             nodes.append(entity)
             for child in entity.children { collect(child) }
         }
         collect(root)
         var replacements: [(Entity, ShapeResource)] = []
         do {
+            if water {
+                return try await prepareWater(root, nodes: nodes, parent: parent, preparationID: preparationID)
+            }
             for entity in nodes {
                 if let model = entity.components[ModelComponent.self] as? ModelComponent,
                    model.mesh.contents.models.contains(where: { $0.parts.contains(where: { ($0.triangleIndices?.count ?? 0) >= 3 }) }) {
@@ -389,5 +449,202 @@ enum PlacementCollisionGeometry {
             print("Placement Surface Error: native mesh collision preparation failed for \(root.name): \(error.localizedDescription)")
             return false
         }
+    }
+
+    @MainActor
+    private static func prepareWater(_ root: Entity, nodes: [Entity], parent: Entity, preparationID: UUID) async throws -> Bool {
+        var triangles: [WaterSurfaceGeometry.Triangle] = []
+        for node in nodes {
+            guard let model = node.components[ModelComponent.self] as? ModelComponent else { continue }
+            let contents = model.mesh.contents
+            for instance in contents.instances {
+                guard let mesh = contents.models[instance.model] else { continue }
+                let matrix = node.transformMatrix(relativeTo: root) * instance.transform
+                for part in mesh.parts {
+                    guard let indices = part.triangleIndices?.elements else { continue }
+                    let points = part.positions.elements.map { position -> SIMD3<Float> in
+                        let p = matrix * SIMD4<Float>(position, 1)
+                        return SIMD3(p.x, p.y, p.z)
+                    }
+                    for offset in stride(from: 0, to: indices.count - indices.count % 3, by: 3) {
+                        let ids = [Int(indices[offset]), Int(indices[offset + 1]), Int(indices[offset + 2])]
+                        guard ids.allSatisfy({ points.indices.contains($0) }) else { continue }
+                        triangles.append(.init(a: points[ids[0]], b: points[ids[1]], c: points[ids[2]]))
+                    }
+                }
+            }
+        }
+        guard let geometry = WaterSurfaceGeometry.select(from: triangles) else {
+            print("Placement Surface Error: no supported water sheets in \(root.name)")
+            return false
+        }
+        let points = geometry.triangles.flatMap { [$0.a, $0.b, $0.c] }
+        var descriptor = MeshDescriptor(name: "water-placement-surface")
+        descriptor.positions = MeshBuffers.Positions(points)
+        descriptor.primitives = .triangles(points.indices.map { UInt32($0) })
+        let mesh = try MeshResource.generate(from: [descriptor])
+        let shape = try await ShapeResource.generateStaticMesh(from: mesh)
+        guard root.parent === parent,
+              (root.components[PlacementSupportCollision.self] as? PlacementSupportCollision)?.preparationID == preparationID else { return false }
+        for child in root.children where child.components[WaterSurfaceHitComponent.self] != nil { child.removeFromParent() }
+        let surface = Entity()
+        surface.name = "water-placement-surface"
+        surface.components.set(WaterSurfaceHitComponent(preparationID: preparationID))
+        surface.components.set(CollisionComponent(shapes: [shape]))
+        root.addChild(surface)
+        root.components.set(WaterPlacementSurface(preparationID: preparationID, geometry: geometry))
+        root.components.set(PlacementSupportCollision(preparationID: preparationID, isReady: true))
+        return true
+    }
+
+}
+
+/// An ordered native collision result, separated from ARView for policy regression tests.
+struct PlacementSurfaceHit {
+    let entity: Entity
+    let position: SIMD3<Float>
+    let normal: SIMD3<Float>
+    let distance: Float
+}
+
+/// The helper has no rendering and covers only selected source triangles, never a bounds plane.
+struct WaterSurfaceHitComponent: Component { let preparationID: UUID }
+struct WaterPlacementSurface: Component {
+    let preparationID: UUID
+    let geometry: WaterSurfaceGeometry
+}
+
+/// Rebuilt on placement/restore, not serialized. Geometry is in the water root's authored local frame.
+struct WaterSurfaceGeometry {
+    struct Triangle {
+        let a: SIMD3<Float>
+        let b: SIMD3<Float>
+        let c: SIMD3<Float>
+    }
+    let triangles: [Triangle]
+
+    /// The seven current tiles have broad horizontal rest-pose sheets. Reject small decorative
+    /// facets and the lowest broad sheet (underside), retaining actual triangulated outlines and
+    /// higher pool sheets. Thresholds are relative to the mesh, independent of export units/scale.
+    static func select(from triangles: [Triangle]) -> Self? {
+        let points = triangles.flatMap { [$0.a, $0.b, $0.c] }
+        guard let first = points.first, points.allSatisfy({ $0.allFinite }) else { return nil }
+        var low = first, high = first
+        for point in points { low = simd_min(low, point); high = simd_max(high, point) }
+        let extent = high - low
+        let span = max(extent.x, max(extent.y, extent.z))
+        guard span.isFinite, span > 0 else { return nil }
+        let tolerance = span * 0.00001
+        var groups: [Int: (area: Float, triangles: [Triangle])] = [:]
+        for triangle in triangles {
+            let yMin = min(triangle.a.y, min(triangle.b.y, triangle.c.y))
+            let yMax = max(triangle.a.y, max(triangle.b.y, triangle.c.y))
+            let cross = simd_cross(triangle.b - triangle.a, triangle.c - triangle.a)
+            let area = abs(cross.y) / 2
+            guard yMax - yMin <= tolerance, area > span * span * 0.000000000001,
+                  let key = Int(exactly: ((yMin - low.y) / tolerance).rounded()) else { continue }
+            // Some authored underside/top sheets have inconsistent winding. Retained sheets are
+            // always upward-facing collision triangles, without altering the visible source mesh.
+            let upward = cross.y >= 0 ? triangle : Triangle(a: triangle.a, b: triangle.c, c: triangle.b)
+            var group = groups[key] ?? (0, [])
+            group.area += area; group.triangles.append(upward); groups[key] = group
+        }
+        guard let largestArea = groups.values.map({ $0.area }).max(), largestArea > 0 else { return nil }
+        let broad = groups.keys.filter { (groups[$0]?.area ?? 0) >= largestArea * 0.20 }.sorted()
+        // Fail closed for unsupported geometry; do not invent a waterline from visual bounds.
+        guard broad.count >= 2 else { return nil }
+        let bottom = groups[broad[0]]!.triangles
+        let outline = boundary(of: bottom, tolerance: tolerance)
+        let retained = broad.dropFirst().flatMap { key -> [Triangle] in
+            let sheet = groups[key]!.triangles
+            // The river has boolean wave cutouts in the top sheet. Fill those only when its
+            // boundary contains EVERY exact underside outline edge; a smaller raised pool must
+            // never expand to the tile's full footprint. The replacement stays within that outline.
+            if !outline.isEmpty, groups[key]!.area < groups[broad[0]]!.area * 0.999,
+               outline.isSubset(of: boundary(of: sheet, tolerance: tolerance)), let height = sheet.first?.a.y {
+                return bottom.map { triangle in
+                    Triangle(a: [triangle.a.x, height, triangle.a.z], b: [triangle.b.x, height, triangle.b.z],
+                             c: [triangle.c.x, height, triangle.c.z])
+                }
+            }
+            return sheet
+        }
+        return Self(triangles: retained)
+    }
+
+    private struct Vertex: Hashable, Comparable {
+        let x: Int
+        let z: Int
+        static func < (lhs: Self, rhs: Self) -> Bool { lhs.x == rhs.x ? lhs.z < rhs.z : lhs.x < rhs.x }
+    }
+    private struct Edge: Hashable { let a: Vertex; let b: Vertex }
+
+    private static func boundary(of triangles: [Triangle], tolerance: Float) -> Set<Edge> {
+        var counts: [Edge: Int] = [:]
+        for triangle in triangles {
+            let vertices = [triangle.a, triangle.b, triangle.c].compactMap { point -> Vertex? in
+                guard let x = Int(exactly: (point.x / tolerance).rounded()),
+                      let z = Int(exactly: (point.z / tolerance).rounded()) else { return nil }
+                return Vertex(x: x, z: z)
+            }
+            guard vertices.count == 3 else { return [] }
+            for index in 0..<3 {
+                let a = vertices[index], b = vertices[(index + 1) % 3]
+                let edge = Edge(a: min(a, b), b: max(a, b))
+                counts[edge, default: 0] += 1
+            }
+        }
+        return Set(counts.filter { $0.value == 1 }.map { $0.key })
+    }
+
+    /// At the final snapped X/Z, intersect only these triangles in build-root-local space. The
+    /// highest covered sheet is the visible surface here (e.g. a raised pool over a base sheet).
+    func height(at point: SIMD2<Float>, supportToBuildRoot matrix: simd_float4x4) -> Float? {
+        guard point.x.isFinite, point.y.isFinite else { return nil }
+        func converted(_ position: SIMD3<Float>) -> SIMD3<Float> {
+            let p = matrix * SIMD4<Float>(position, 1)
+            return SIMD3(p.x, p.y, p.z)
+        }
+        var result: Float?
+        for triangle in triangles {
+            let a = converted(triangle.a), b = converted(triangle.b), c = converted(triangle.c)
+            let normal = simd_cross(b - a, c - a), length = simd_length(normal)
+            guard a.allFinite, b.allFinite, c.allFinite, length.isFinite, length > 0,
+                  normal.y / length >= PlacementTargetPolicy.minimumUpwardNormalDot else { continue }
+            let v0 = SIMD2(b.x - a.x, b.z - a.z), v1 = SIMD2(c.x - a.x, c.z - a.z)
+            let delta = point - SIMD2(a.x, a.z)
+            let denominator = v0.x * v1.y - v0.y * v1.x
+            guard denominator.isFinite, denominator != 0 else { continue }
+            let u = (delta.x * v1.y - delta.y * v1.x) / denominator
+            let v = (v0.x * delta.y - v0.y * delta.x) / denominator
+            guard u >= -0.00001, v >= -0.00001, u + v <= 1.00001 else { continue }
+            let y = a.y + u * (b.y - a.y) + v * (c.y - a.y)
+            guard y.isFinite else { continue }
+            result = max(result ?? y, y)
+        }
+        return result
+    }
+
+    func resolving(_ contact: Transform, supportToBuildRoot matrix: simd_float4x4) -> Transform? {
+        guard VerticalAdjustment.isFinite(contact),
+              let y = height(at: [contact.translation.x, contact.translation.z], supportToBuildRoot: matrix) else { return nil }
+        var resolved = contact
+        resolved.translation.y = y
+        return resolved
+    }
+}
+
+/// A short-lived guide capture, never an object-to-object parent or persistent support relation.
+struct WaterPlacementSnapshot {
+    let instanceID: UUID
+    let preparationID: UUID
+    let supportTransform: simd_float4x4
+
+    func isCurrent(_ entity: Entity) -> Bool {
+        guard let surface = entity.components[WaterPlacementSurface.self] as? WaterPlacementSurface,
+              surface.preparationID == preparationID else { return false }
+        let current = entity.transform.matrix
+        return current.columns.0 == supportTransform.columns.0 && current.columns.1 == supportTransform.columns.1
+            && current.columns.2 == supportTransform.columns.2 && current.columns.3 == supportTransform.columns.3
     }
 }
