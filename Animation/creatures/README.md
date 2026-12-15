@@ -27,3 +27,15 @@ Same checks. All five keep the shipped up axis (Y), units (1 m/unit), default pr
 | whale_shark | whale_shark_slow_swim_idle, 80 s | Installed for on-device testing | Frame-0 size matches shipped, but it starts offset (x −7.3..−4.7 vs shipped −2.3..1.9) and swims x ±7.4, z ±5.9, far beyond its 4.2 length. |
 
 For the seal and whale shark, size normalization is unaffected. The placed pivot, however, no longer sits on the animal, so tap-to-select and placement may feel off.
+
+## Batch 3 (2026-12-15)
+
+Same checks. All five keep up axis Y, 1 m/unit, default prim `Asset`, and pass the validators. Mesh counts match shipped except lighthouse.
+
+| Asset | Clip | Status | Notes |
+|---|---|---|---|
+| hammock | hammock_gentle_sway_idle, 12 s | Installed | Frame 0 matches shipped. Small sway, base fixed. |
+| pirate_ship | pirate_ship_small_waves_idle, 12 s | Installed | Frame 0 matches shipped. Rocks and bobs about 0.08 below its base. |
+| jelly_fish | jellyfish_gentle_bob_idle, 12 s | Installed | Same largest dimension as shipped (5.52). The frame-0 bell sits slightly lower (y −0.16..2.65 vs −0.08..2.70). It bobs in place. |
+| lighthouse | lighthouse_search_idle, 300 s | Installed | Frame 0 matches shipped. Adds a 7th mesh, `SearchBeam`, which sweeps to ±8.2 (about 3× the tower's width) during the loop. The tower stays put. Check the beam's look and its 5-minute loop on device. |
+| hammerhead | hammerhead_patrol_idle, 72 s | Installed for on-device testing | Frame-0 size matches shipped, but it starts offset (x −5.4..−4.2 vs shipped −1.6..1.3) and circles ±5.5 in x and z, far beyond its 2.9 length. |
