@@ -13,3 +13,17 @@ Checked 2026-12-12: USD validators, up axis Z, 0.001 m/unit, default prim, meshe
 
 App size is measured on frame 0, so a creature that shows a smaller rest pose shows larger in-app, and saved placements restore at the new size. Manta, turtle and whale need Codex to keep the motion local (stationary root, centred on the shipped pivot), and manta needs its tail mesh restored.
 Not yet build- or device-tested.
+
+## Batch 2 (2026-12-15)
+
+Same checks. All five keep the shipped up axis (Y), units (1 m/unit), default prim and mesh count, and pass the validators. Units below are file units.
+
+| Asset | Clip | Status | Notes |
+|---|---|---|---|
+| rowboat | rowboat_small_waves_idle, 12 s | Installed | Frame 0 matches shipped. Bobs about 0.04 below its base. |
+| sailboat | sailboat_small_waves_idle, 12 s | Installed | Frame 0 matches shipped. Small rock and bob. |
+| windmill | windmill_sails_idle, 12 s | Installed | Frame 0 matches shipped. Base stays put; only the sails turn. |
+| seal | seal_out_and_back_idle, 40 s | Installed for on-device testing | Frame-0 size matches shipped, but it starts offset (x −4.2..−1.6 vs shipped −1.6..1.0) and swims x ±4.4, z ±1.7. That is far beyond its 2.7-wide body, so it leaves its placement. |
+| whale_shark | whale_shark_slow_swim_idle, 80 s | Installed for on-device testing | Frame-0 size matches shipped, but it starts offset (x −7.3..−4.7 vs shipped −2.3..1.9) and swims x ±7.4, z ±5.9, far beyond its 4.2 length. |
+
+For the seal and whale shark, size normalization is unaffected. The placed pivot, however, no longer sits on the animal, so tap-to-select and placement may feel off.
