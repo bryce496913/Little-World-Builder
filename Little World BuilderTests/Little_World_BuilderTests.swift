@@ -1741,7 +1741,9 @@ extension Little_World_BuilderTests {
             XCTFail("No world to write")
             return .success(())
         }
-        guard case .failure(let attemptID) = confirmation.feedback else { return XCTFail("Missing world must not report success") }
+        guard case .nothingToSave(let attemptID) = confirmation.feedback else { return XCTFail("Missing world must report nothing to save") }
+        XCTAssertEqual(confirmation.feedback?.title, "Nothing to save yet.")
+        XCTAssertEqual(confirmation.feedback?.message, "Place something on your island before saving.")
         XCTAssertFalse(confirmation.isSaving)
         confirmation.dismiss(attemptID: UUID())
         XCTAssertNotNil(confirmation.feedback, "A stale attempt must not clear the current error")

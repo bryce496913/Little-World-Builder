@@ -29,27 +29,31 @@ final class ScenePersistenceHelper {
     }
 }
 
-private enum WorldSaveError: Error { case noActiveWorld }
+enum WorldSaveError: Error { case noActiveWorld }
 
 enum WorldSaveFeedback: Equatable {
     case success(UUID)
     case failure(UUID)
+    /// There is no island in the scene, so there is nothing to save.
+    case nothingToSave(UUID)
 
     var attemptID: UUID {
         switch self {
-        case .success(let id), .failure(let id): return id
+        case .success(let id), .failure(let id), .nothingToSave(let id): return id
         }
     }
     var title: String {
         switch self {
         case .success: return "World saved!"
         case .failure: return "Couldn’t save your world."
+        case .nothingToSave: return "Nothing to save yet."
         }
     }
     var message: String {
         switch self {
         case .success: return "Your little world is ready to explore again."
         case .failure: return "Nothing in the scene was changed. Please try saving again."
+        case .nothingToSave: return "Place something on your island before saving."
         }
     }
 }
@@ -83,6 +87,9 @@ final class WorldSaveConfirmation: ObservableObject {
         case .success:
             feedback = .success(attemptID)
             visibleSeconds = 3
+        case .failure(let error) where (error as? WorldSaveError) == .noActiveWorld:
+            feedback = .nothingToSave(attemptID)
+            visibleSeconds = 5
         case .failure:
             feedback = .failure(attemptID)
             visibleSeconds = 5
