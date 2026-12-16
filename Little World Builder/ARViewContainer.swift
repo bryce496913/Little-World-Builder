@@ -205,6 +205,7 @@ struct ARViewContainer: UIViewRepresentable {
         configure(clone,model:model,in:arView); worldManager.register(clone,model:model)
         worldManager.startAnimations(on: clone)
 #if DEBUG
+        RuntimeMaterialDiagnostics.log(clone, assetID: model.id, stage: "placed-clone")
         solution.heightDiagnostics?.log(solution: solution,
                                         preparedMinimumY: model.preparedPlacementGeometry()?.normalizedBounds.min.y,
                                         placed: clone, buildRoot: root)
@@ -254,6 +255,7 @@ struct ARViewContainer: UIViewRepresentable {
                 // Restored clones start playing only now, once their anchor is in the scene.
                 self.worldManager.startAnimations(on: entity)
 #if DEBUG
+                RuntimeMaterialDiagnostics.log(entity, assetID: model.id, stage: "restored-instance")
                 print("RESTORE \(saved.catalogAssetID) \(saved.id)\nsaved y: \(saved.localTransform.position.y)\napplied y: \(entity.transform.translation.y)\nfinal root-local y: \(entity.position(relativeTo: root).y)")
 #endif
             }

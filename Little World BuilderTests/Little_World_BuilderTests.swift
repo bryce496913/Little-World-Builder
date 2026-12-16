@@ -2848,4 +2848,167 @@ extension Little_World_BuilderTests {
         XCTAssertEqual(lighting.configuration, .default)
     }
 
+
+#if DEBUG
+    // MARK: - Unverified runtime material probe (no production emission selectors)
+
+    @MainActor
+    private func materialProbeScene() -> (WorldManager, Model, ModelEntity, UUID, ModelEntity, ModelEntity) {
+        let manager = WorldManager(), anchor = AnchorEntity(world: .zero), root = Entity()
+        root.name = "build-root"; anchor.addChild(root); manager.activate(anchor: anchor, buildRoot: root)
+        let entry = AssetManifestEntry(id: "lighthouse", fileName: "lighthouse.usdz", displayName: "Lighthouse",
+                                       category: .structures, thumbnailFileName: "lighthouse.png", defaultScale: 1,
+                                       rotationXDegrees: 0, placementRole: .structure, gridFootprint: .init(width: 1, depth: 1), snapBehavior: .ground)
+        let model = Model(entry: entry, assetURL: URL(fileURLWithPath: "/unused-fixture.usdz"))
+        var material = PhysicallyBasedMaterial()
+        material.emissiveIntensity = 0.4
+        material.roughness = .init(floatLiteral: 0.62)
+        let source = ModelEntity(mesh: .generateBox(size: 0.1), materials: [material]); source.name = "fixture-renderer"
+        model.modelEntity = source
+        let a = source.clone(recursive: true), b = source.clone(recursive: true)
+        root.addChild(a); root.addChild(b)
+        let id = UUID(); manager.register(a, model: model, instanceID: id); manager.register(b, model: model)
+        return (manager, model, source, id, a, b)
+    }
+
+    func testRuntimeMaterialSelectorRejectsMissingAmbiguousChangedAndUnsupportedSlots() throws {
+        let root = Entity(), renderer = ModelEntity(mesh: .generateBox(size: 0.1), materials: [PhysicallyBasedMaterial()])
+        renderer.name = "observed"; root.addChild(renderer)
+        let slot = try XCTUnwrap(RuntimeMaterialDiagnostics.slots(in: root).first)
+        XCTAssertTrue(try RuntimeMaterialDiagnostics.resolve(RuntimeMaterialSelector(slot), in: root) === renderer)
+        renderer.name = "changed"
+        XCTAssertThrowsError(try RuntimeMaterialDiagnostics.resolve(RuntimeMaterialSelector(slot), in: root)) {
+            XCTAssertEqual($0 as? RuntimeMaterialProbeError, .missingEntity)
+        }
+        renderer.name = "observed"
+        let duplicate = renderer.clone(recursive: true); root.addChild(duplicate)
+        XCTAssertThrowsError(try RuntimeMaterialDiagnostics.resolve(RuntimeMaterialSelector(slot), in: root)) {
+            XCTAssertEqual($0 as? RuntimeMaterialProbeError, .ambiguousEntity)
+        }
+        duplicate.removeFromParent()
+        var component = try XCTUnwrap(renderer.components[ModelComponent.self]); component.materials = []
+        renderer.components.set(component)
+        XCTAssertThrowsError(try RuntimeMaterialDiagnostics.resolve(RuntimeMaterialSelector(slot), in: root)) {
+            XCTAssertEqual($0 as? RuntimeMaterialProbeError, .missingMaterial)
+        }
+        component.materials = [SimpleMaterial()]; renderer.components.set(component)
+        XCTAssertThrowsError(try RuntimeMaterialDiagnostics.resolve(RuntimeMaterialSelector(slot), in: root)) {
+            XCTAssertEqual($0 as? RuntimeMaterialProbeError, .changedMaterialType)
+        }
+        XCTAssertFalse(try XCTUnwrap(RuntimeMaterialDiagnostics.slots(in: root).first).supportsEmissionPreview)
+    }
+
+    @MainActor
+    func testMaterialPreviewIsInstanceLocalRestoresAndKeepsSavedTransforms() throws {
+        let (manager, _, source, id, a, b) = materialProbeScene()
+        let selector = RuntimeMaterialSelector(try XCTUnwrap(RuntimeMaterialDiagnostics.slots(in: a).first))
+        let probe = RuntimeMaterialProbe(), before = a.transform.matrix
+        let savedBefore = try XCTUnwrap(ScenePersistenceHelper.makeWorld(from: manager))
+        try probe.preview(selector, instanceID: id, manager: manager)
+        XCTAssertEqual((a.model?.materials.first as? PhysicallyBasedMaterial)?.emissiveIntensity, 2)
+        XCTAssertEqual((a.model?.materials.first as? PhysicallyBasedMaterial)?.roughness.scale, 0.62)
+        XCTAssertEqual((b.model?.materials.first as? PhysicallyBasedMaterial)?.emissiveIntensity, 0.4)
+        XCTAssertEqual((source.model?.materials.first as? PhysicallyBasedMaterial)?.emissiveIntensity, 0.4)
+        XCTAssertEqual(a.transform.matrix, before)
+        let savedAfter = try XCTUnwrap(ScenePersistenceHelper.makeWorld(from: manager))
+        XCTAssertEqual(try JSONEncoder().encode(savedBefore.placedAssets), try JSONEncoder().encode(savedAfter.placedAssets))
+        probe.reset(); probe.reset()
+        XCTAssertEqual((a.model?.materials.first as? PhysicallyBasedMaterial)?.emissiveIntensity, 0.4)
+        XCTAssertNil(probe.activeInstanceID)
+        var component = try XCTUnwrap(a.model); component.materials = [SimpleMaterial()]; a.model = component
+        let unsupported = RuntimeMaterialSelector(try XCTUnwrap(RuntimeMaterialDiagnostics.slots(in: a).first))
+        XCTAssertThrowsError(try probe.preview(unsupported, instanceID: id, manager: manager)) {
+            XCTAssertEqual($0 as? RuntimeMaterialProbeError, .unsupportedMaterial)
+        }
+    }
+
+    @MainActor
+    func testMaterialProbePrunesDeletedClearedAndReplacedInstances() throws {
+        let (manager, model, _, id, entity, _) = materialProbeScene()
+        let selector = RuntimeMaterialSelector(try XCTUnwrap(RuntimeMaterialDiagnostics.slots(in: entity).first))
+        let probe = RuntimeMaterialProbe()
+        try probe.preview(selector, instanceID: id, manager: manager)
+        manager.remove(entity: entity); probe.prune(using: manager)
+        XCTAssertNil(probe.activeInstanceID)
+        XCTAssertEqual((entity.model?.materials.first as? PhysicallyBasedMaterial)?.emissiveIntensity, 0.4)
+        XCTAssertThrowsError(try probe.preview(selector, instanceID: id, manager: manager))
+        let replacement = entity.clone(recursive: true)
+        try XCTUnwrap(manager.buildRoot).addChild(replacement); manager.register(replacement, model: model, instanceID: id)
+        try probe.preview(selector, instanceID: id, manager: manager)
+        let newer = entity.clone(recursive: true)
+        try XCTUnwrap(manager.buildRoot).addChild(newer)
+        manager.register(newer, model: model, instanceID: id)
+        probe.prune(using: manager) // Same UUID, different entity: never restore into the replacement.
+        XCTAssertNil(probe.activeInstanceID)
+        XCTAssertEqual((replacement.model?.materials.first as? PhysicallyBasedMaterial)?.emissiveIntensity, 0.4)
+        XCTAssertEqual((newer.model?.materials.first as? PhysicallyBasedMaterial)?.emissiveIntensity, 0.4)
+        try probe.preview(selector, instanceID: id, manager: manager)
+        manager.resetActiveWorld(); probe.prune(using: manager)
+        XCTAssertNil(probe.activeInstanceID)
+        XCTAssertEqual((newer.model?.materials.first as? PhysicallyBasedMaterial)?.emissiveIntensity, 0.4)
+    }
+
+    @MainActor
+    func testMaterialProbeDoesNotTouchPausedPlaybackOrLightingMode() throws {
+        let (manager, _, _, id, entity, _) = materialProbeScene()
+        let definition = FromToByAnimation<Transform>(from: .identity, to: Transform(translation: [0.1, 0, 0]), duration: 2, bindTarget: .transform)
+        let clip = try AnimationResource.generate(with: definition)
+        XCTAssertTrue(manager.startAnimations(on: entity, animations: [clip]))
+        XCTAssertTrue(manager.setAnimationPaused(true, instanceID: id))
+        manager.setSceneAnimationsPaused(true)
+        let handle = try XCTUnwrap(manager.animationControllers[id]?.first); handle.time = 0.7
+        let lighting = SceneLightingController(); lighting.beginSession()
+        let probe = RuntimeMaterialProbe()
+        let selector = RuntimeMaterialSelector(try XCTUnwrap(RuntimeMaterialDiagnostics.slots(in: entity).first))
+        for configuration in [SceneLightingController.Configuration.default, .automatic, .manual(.day), .manual(.night)] {
+            lighting.apply(configuration)
+            try probe.preview(selector, instanceID: id, manager: manager)
+            XCTAssertTrue(handle.isPaused)
+            XCTAssertTrue(manager.animationControllers[id]?.first === handle)
+            XCTAssertEqual(handle.time, 0.7, accuracy: 0.0001)
+            probe.reset()
+            XCTAssertEqual(lighting.configuration, configuration)
+        }
+        lighting.endSession(); probe.reset()
+        XCTAssertNil(probe.activeInstanceID)
+    }
+
+    @MainActor
+    func testShippedPilotsCanBeInspectedOnProductionLoadedPlacedAndRestoredCopies() async throws {
+        let entries = try manifest()
+        for id in RuntimeMaterialDiagnostics.pilotIDs.sorted() {
+            let entry = try XCTUnwrap(entries.first { $0.id == id })
+            let model = Model(entry: entry, assetURL: root.appendingPathComponent("App Ready USDZ/\(entry.fileName)"))
+            let loaded = expectation(description: "Load shipped material pilot \(id)")
+            model.asyncLoadModelEntity { success, error in
+                XCTAssertTrue(success, String(describing: error)); loaded.fulfill()
+            }
+            await fulfillment(of: [loaded], timeout: 30)
+            let source = try XCTUnwrap(model.modelEntity)
+            XCTAssertFalse(RuntimeMaterialDiagnostics.slots(in: source).isEmpty, id)
+            let placed = try XCTUnwrap(model.makePlacementEntity(using: .identity))
+            let manager = WorldManager(), anchor = AnchorEntity(world: .zero), buildRoot = Entity()
+            anchor.addChild(buildRoot); manager.activate(anchor: anchor, buildRoot: buildRoot)
+            buildRoot.addChild(placed); let instanceID = UUID(); manager.register(placed, model: model, instanceID: instanceID)
+            RuntimeMaterialDiagnostics.log(placed, assetID: id, stage: "test-placed-clone")
+            let saved = try XCTUnwrap(ScenePersistenceHelper.makeWorld(from: manager)?.placedAssets.first)
+            let restoredRoot = Entity(), restored = source.clone(recursive: true)
+            restoredRoot.addChild(restored)
+            XCTAssertTrue(SavedPlacedAssetRestorer.apply(saved, to: restored, under: restoredRoot))
+            let restoredManager = WorldManager(), restoredAnchor = AnchorEntity(world: SIMD3<Float>(1, 0, 2))
+            restoredAnchor.addChild(restoredRoot)
+            restoredManager.activate(anchor: restoredAnchor, buildRoot: restoredRoot)
+            restoredManager.register(restored, model: model, instanceID: saved.id)
+            RuntimeMaterialDiagnostics.log(restored, assetID: id, stage: "test-restored-clone")
+            for entity in [placed, restored] {
+                let slots = RuntimeMaterialDiagnostics.slots(in: entity)
+                XCTAssertFalse(slots.isEmpty, id)
+                // No guessed SearchBeam/Part5/Mesh_5 selectors and no automatic override.
+                // This records import structure, not visual semantic independence.
+            }
+            XCTAssertEqual(restored.transform.matrix, placed.transform.matrix)
+        }
+    }
+#endif
+
 }

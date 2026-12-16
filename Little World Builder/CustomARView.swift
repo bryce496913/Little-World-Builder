@@ -452,3 +452,141 @@ final class SceneLightingController: ObservableObject {
         if light.parent !== worldAnchor { worldAnchor.addChild(light) }
     }
 }
+
+#if DEBUG
+/// Runtime observations, not mappings from USD prim names. Debug only; never serialized in worlds.
+struct RuntimeMaterialSlot: Identifiable {
+    let entityPath: [String]
+    let childIndices: [Int]
+    let index: Int
+    let materialType: String
+    let supportsEmissionPreview: Bool
+    var id: String { childIndices.map(String.init).joined(separator: ".") + ":\(index)" }
+    var label: String { (entityPath.isEmpty ? "<root>" : entityPath.joined(separator: "/")) + " [material \(index)]" }
+}
+
+struct RuntimeMaterialSelector: Equatable {
+    let entityPath: [String]
+    let index: Int
+    let expectedMaterialType: String
+    init(_ slot: RuntimeMaterialSlot) {
+        entityPath = slot.entityPath; index = slot.index; expectedMaterialType = slot.materialType
+    }
+}
+
+enum RuntimeMaterialProbeError: Error, Equatable {
+    case missingEntity, ambiguousEntity, missingMaterial, changedMaterialType, unsupportedMaterial, inactiveInstance
+}
+
+/// Resolves only observed runtime names/indices, failing closed if names are ambiguous.
+enum RuntimeMaterialDiagnostics {
+    static let pilotIDs: Set<String> = ["lighthouse", "campfire", "small_cottage"]
+
+    static func slots(in root: Entity) -> [RuntimeMaterialSlot] {
+        var result: [RuntimeMaterialSlot] = []
+        func visit(_ entity: Entity, path: [String], indices: [Int]) {
+            if let model = entity.components[ModelComponent.self] {
+                for (index, material) in model.materials.enumerated() {
+                    result.append(.init(entityPath: path, childIndices: indices, index: index,
+                                        materialType: String(reflecting: type(of: material)),
+                                        supportsEmissionPreview: material is PhysicallyBasedMaterial))
+                }
+            }
+            for (index, child) in entity.children.enumerated() {
+                visit(child, path: path + [child.name], indices: indices + [index])
+            }
+        }
+        visit(root, path: [], indices: [])
+        return result
+    }
+
+    static func resolve(_ selector: RuntimeMaterialSelector, in root: Entity) throws -> Entity {
+        var matches = [root]
+        for name in selector.entityPath {
+            matches = matches.flatMap { $0.children.filter { $0.name == name } }
+            guard !matches.isEmpty else { throw RuntimeMaterialProbeError.missingEntity }
+        }
+        guard matches.count == 1, let entity = matches.first else { throw RuntimeMaterialProbeError.ambiguousEntity }
+        guard let model = entity.components[ModelComponent.self], model.materials.indices.contains(selector.index) else {
+            throw RuntimeMaterialProbeError.missingMaterial
+        }
+        guard String(reflecting: type(of: model.materials[selector.index])) == selector.expectedMaterialType else {
+            throw RuntimeMaterialProbeError.changedMaterialType
+        }
+        return entity
+    }
+
+    /// One-shot at actual loader/placement/restore boundaries, never from SceneEvents.Update.
+    static func log(_ root: Entity, assetID: String, stage: String) {
+        guard pilotIDs.contains(assetID) else { return }
+        print("MATERIAL-PROBE \(assetID) stage=\(stage) root=\(root.name) clips=\(root.availableAnimations.count)")
+        func visit(_ entity: Entity, path: [String], indices: [Int]) {
+            let label = path.isEmpty ? "<root>" : path.joined(separator: "/")
+            if let model = entity.components[ModelComponent.self] {
+                let parts = model.mesh.contents.models.map { $0.parts.count }
+                let materials = model.materials.enumerated().map { "\($0.offset):\(String(reflecting: type(of: $0.element)))" }
+                print("  node=\(label) childIndices=\(indices) clips=\(entity.availableAnimations.count) mesh=\(String(describing: model.mesh).prefix(160)) partsPerModel=\(parts) materials=\(materials)")
+            } else {
+                print("  node=\(label) childIndices=\(indices) ModelComponent=none clips=\(entity.availableAnimations.count)")
+            }
+            for (index, child) in entity.children.enumerated() {
+                visit(child, path: path + [child.name], indices: indices + [index])
+            }
+        }
+        visit(root, path: [], indices: [])
+    }
+}
+
+/// A single explicit slot experiment, never an automatic environmental-emission policy.
+/// Weak entities and value-copy PBR edits keep the template/other copies untouched.
+@MainActor
+final class RuntimeMaterialProbe: ObservableObject {
+    @Published private(set) var activeInstanceID: UUID?
+    @Published private(set) var message = "No slot selected. Runtime selectors are unverified."
+    private weak var root: Entity?
+    private weak var renderer: Entity?
+    private var selector: RuntimeMaterialSelector?
+    private var original: PhysicallyBasedMaterial?
+    private var originalMaterialCount = 0
+
+    func preview(_ selector: RuntimeMaterialSelector, instanceID: UUID, manager: WorldManager) throws {
+        reset()
+        guard let record = manager.record(for: instanceID), RuntimeMaterialDiagnostics.pilotIDs.contains(record.catalogAssetID),
+              let root = record.entity, root.parent === manager.buildRoot else { throw RuntimeMaterialProbeError.inactiveInstance }
+        let renderer = try RuntimeMaterialDiagnostics.resolve(selector, in: root)
+        guard var model = renderer.components[ModelComponent.self],
+              let original = model.materials[selector.index] as? PhysicallyBasedMaterial else {
+            throw RuntimeMaterialProbeError.unsupportedMaterial
+        }
+        self.root = root; self.renderer = renderer; self.selector = selector
+        self.original = original; originalMaterialCount = model.materials.count
+        var preview = original
+        preview.emissiveColor = .init(color: .magenta)
+        preview.emissiveIntensity = 2
+        // Only this instance's selected emissive properties change. Preserve all other fields/slots.
+        model.materials[selector.index] = preview
+        renderer.components.set(model)
+        activeInstanceID = instanceID
+        message = "Previewing one runtime slot. Verify the visible part and the second copy; this is not an S1 promotion."
+    }
+
+    func reset() {
+        if let renderer, let selector, let original,
+           var model = renderer.components[ModelComponent.self], model.materials.count == originalMaterialCount,
+           model.materials.indices.contains(selector.index) {
+            model.materials[selector.index] = original
+            renderer.components.set(model)
+        }
+        original = nil; selector = nil; renderer = nil; root = nil; originalMaterialCount = 0
+        activeInstanceID = nil
+        message = "Authored material restored; no active preview."
+    }
+
+    func prune(using manager: WorldManager) {
+        guard let id = activeInstanceID else { return }
+        guard let root, manager.entity(for: id) === root, root.parent === manager.buildRoot else {
+            reset(); return
+        }
+    }
+}
+#endif
