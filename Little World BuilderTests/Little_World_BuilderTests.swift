@@ -2587,4 +2587,104 @@ extension Little_World_BuilderTests {
         XCTAssertFalse(try XCTUnwrap(manager.animationControllers.values.first?.first).isPaused)
         XCTAssertFalse(WorldManager().sceneAnimationsPaused)
     }
+
+    // MARK: - Session virtual lighting
+
+    @MainActor
+    func testSceneLightingDefaultsDoNotAddSceneEntities() {
+        let lighting = SceneLightingController()
+        let anchor = AnchorEntity(world: .zero)
+        let root = Entity(); root.name = "build-root"; anchor.addChild(root)
+        lighting.beginSession()
+        lighting.attach(to: anchor)
+        XCTAssertEqual(lighting.configuration, .default)
+        XCTAssertEqual(anchor.children.count, 1)
+        lighting.reset()
+        XCTAssertTrue(root.parent === anchor)
+        XCTAssertEqual(anchor.children.count, 1)
+        lighting.endSession()
+        XCTAssertEqual(lighting.configuration, .default)
+    }
+
+#if DEBUG
+    @MainActor
+    func testWarmLightingTogglesReuseOneNonSelectableLightAndResetExactly() throws {
+        let lighting = SceneLightingController()
+        let anchor = AnchorEntity(world: .zero)
+        let root = Entity(); anchor.addChild(root)
+        lighting.beginSession(); lighting.attach(to: anchor)
+        lighting.apply(.warmTest)
+        let light = try XCTUnwrap(anchor.children.compactMap { $0 as? DirectionalLight }.first)
+        XCTAssertNotNil(light.components[NonSelectableComponent.self])
+        XCTAssertNil(light.components[CollisionComponent.self])
+        XCTAssertNil(light.components[LocalModelComponent.self])
+        XCTAssertEqual(light.light.intensity, 1500)
+        for _ in 0..<10 {
+            lighting.reset()
+            XCTAssertEqual(anchor.children.count, 1)
+            lighting.apply(.warmTest)
+            lighting.apply(.warmTest)
+            XCTAssertEqual(anchor.children.count, 2)
+            XCTAssertTrue(light.parent === anchor)
+        }
+        XCTAssertEqual(root.children.count, 0)
+        lighting.reset()
+        XCTAssertNil(light.parent)
+        XCTAssertEqual(lighting.configuration, .default)
+    }
+
+    @MainActor
+    func testLightingSurvivesClearRestoreWithoutChangingSavedObjectsOrPause() throws {
+        let scene = SceneManager(), manager = WorldManager()
+        scene.lighting.beginSession()
+        scene.lighting.apply(.warmTest) // Also works before the first world anchor exists.
+        let old = AnchorEntity(world: .zero)
+        scene.activeAnchor = old
+        let light = try XCTUnwrap(old.children.compactMap { $0 as? DirectionalLight }.first)
+        scene.clearCurrentScene()
+        XCTAssertNil(light.parent)
+        XCTAssertEqual(scene.lighting.configuration, .warmTest)
+        let restored = AnchorEntity(world: SIMD3<Float>(1, 0, 2)), root = Entity()
+        root.name = "build-root"; restored.addChild(root)
+        manager.activate(anchor: restored, buildRoot: root)
+        let (_, object) = registeredObject(id: "tree", name: "Tree", in: manager, root: root)
+        let original = object.transform.matrix
+        let before = try XCTUnwrap(ScenePersistenceHelper.makeWorld(from: manager))
+        scene.activeAnchor = restored
+        scene.activeAnchor = restored
+        manager.setSceneAnimationsPaused(true)
+        XCTAssertTrue(light.parent === restored)
+        XCTAssertEqual(restored.children.count, 2)
+        XCTAssertEqual(root.children.count, 1)
+        XCTAssertTrue(object.parent === root)
+        XCTAssertEqual(object.transform.matrix, original)
+        let after = try XCTUnwrap(ScenePersistenceHelper.makeWorld(from: manager))
+        XCTAssertEqual(before.placedAssets.count, 1)
+        XCTAssertEqual(after.placedAssets.count, 1)
+        XCTAssertEqual(before.placedAssets.first?.id, after.placedAssets.first?.id)
+        scene.lighting.reset()
+        XCTAssertTrue(manager.sceneAnimationsPaused)
+        XCTAssertEqual(restored.children.count, 1)
+        XCTAssertEqual(object.transform.matrix, original)
+    }
+
+    @MainActor
+    func testLightingSessionCleanupReleasesLightAndRejectsLateAttachment() {
+        let lighting = SceneLightingController()
+        let anchor = AnchorEntity(world: .zero)
+        lighting.beginSession(); lighting.attach(to: anchor); lighting.apply(.warmTest)
+        weak var releasedLight: Entity = anchor.children.first
+        XCTAssertNotNil(releasedLight)
+        lighting.endSession(); lighting.endSession()
+        XCTAssertNil(releasedLight)
+        XCTAssertEqual(anchor.children.count, 0)
+        lighting.attach(to: anchor); lighting.apply(.warmTest)
+        XCTAssertEqual(anchor.children.count, 0)
+        XCTAssertEqual(lighting.configuration, .default)
+        lighting.beginSession(); lighting.attach(to: anchor)
+        XCTAssertEqual(lighting.configuration, .default)
+        XCTAssertEqual(anchor.children.count, 0)
+    }
+#endif
+
 }

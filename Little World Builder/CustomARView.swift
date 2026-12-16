@@ -285,3 +285,73 @@ final class SelectionOutlineController {
         outline.scale = .one
     }
 }
+
+/// Session-only virtual lighting. The AR camera and estimated environment are never modified.
+/// Owned by SceneManager, not by a placed asset or the animation manager.
+@MainActor
+final class SceneLightingController: ObservableObject {
+    enum Configuration: Equatable {
+        case `default`
+#if DEBUG
+        case warmTest
+#endif
+    }
+
+    @Published private(set) var configuration: Configuration = .default
+    private weak var worldAnchor: AnchorEntity?
+    private var isSessionActive = false
+#if DEBUG
+    private var warmLight: DirectionalLight?
+#endif
+
+    func beginSession() { endSession(); isSessionActive = true }
+
+    /// Clear detaches the light but deliberately retains the current session configuration.
+    /// A newly placed/restored world's existing anchor receives the same light in place.
+    func attach(to anchor: AnchorEntity?) {
+        guard isSessionActive else { return }
+        worldAnchor = anchor
+        updateLight()
+    }
+
+    func apply(_ configuration: Configuration) {
+        guard isSessionActive else { return }
+        self.configuration = configuration
+        updateLight()
+    }
+
+    func reset() { apply(.default) }
+
+    func endSession() {
+        isSessionActive = false
+#if DEBUG
+        warmLight?.removeFromParent()
+        warmLight = nil
+#endif
+        worldAnchor = nil
+        configuration = .default
+    }
+
+    private func updateLight() {
+#if DEBUG
+        guard configuration == .warmTest, let worldAnchor else {
+            warmLight?.removeFromParent()
+            return
+        }
+        let light: DirectionalLight
+        if let existing = warmLight { light = existing }
+        else {
+            light = DirectionalLight()
+            light.name = "debug-scene-warm-light"
+            light.components.set(NonSelectableComponent())
+            light.light.color = UIColor(red: 1, green: 0.72, blue: 0.45, alpha: 1)
+            light.light.intensity = 1500
+            // No shadow component; the warm key supplements existing estimated AR lighting.
+            light.orientation = simd_quatf(angle: -.pi / 3, axis: [1, 0, 0])
+                * simd_quatf(angle: .pi / 5, axis: [0, 1, 0])
+            warmLight = light
+        }
+        if light.parent !== worldAnchor { worldAnchor.addChild(light) }
+#endif
+    }
+}

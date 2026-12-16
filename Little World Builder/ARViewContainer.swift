@@ -10,6 +10,7 @@ struct ARViewContainer: UIViewRepresentable {
     @EnvironmentObject var worldManager: WorldManager
 
     func makeUIView(context: Context) -> CustomARView {
+        sceneManager.lighting.beginSession()
         sceneManager.clearCurrentScene()
         worldManager.resetActiveWorld()
         worldManager.resetBuilderSessionAnimationState()
@@ -265,10 +266,15 @@ struct ARViewContainer: UIViewRepresentable {
     }
 }
 
+@MainActor
 final class SceneManager: ObservableObject {
+    let lighting = SceneLightingController()
     @Published var isPersistenceAvailable=false
     weak var arView:CustomARView?
-    var activeAnchor:AnchorEntity? { didSet { isPersistenceAvailable = activeAnchor != nil } }
+    var activeAnchor:AnchorEntity? { didSet {
+        isPersistenceAvailable = activeAnchor != nil
+        lighting.attach(to: activeAnchor)
+    } }
     var shouldPlacePendingWorld=false
     func clearCurrentScene() { activeAnchor?.removeFromParent(); activeAnchor=nil }
 }
