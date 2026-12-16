@@ -44,6 +44,13 @@ struct ContentView: View {
                     .padding(.top, 106)
             }
         }
+#if DEBUG
+        .overlay(alignment: .topTrailing) {
+            DebugSceneLightingToggle(lighting: sceneManager.lighting)
+                .padding(.top, 106)
+                .padding(.trailing, 16)
+        }
+#endif
         .background(AppTheme.background)
         .edgesIgnoringSafeArea(.all)
         .navigationBarHidden(true)
@@ -51,6 +58,7 @@ struct ContentView: View {
             self.modelsViewModel.fetchData()
         }
         .onDisappear {
+            self.sceneManager.lighting.endSession()
             self.worldManager.clearSelection()
             self.worldManager.resetBuilderSessionAnimationState()
         }
@@ -115,3 +123,20 @@ private struct WorldSaveBanner: View {
         .allowsHitTesting(false)
     }
 }
+
+#if DEBUG
+/// Developer-only control, visible on a Debug iPhone build without a production menu.
+private struct DebugSceneLightingToggle: View {
+    @ObservedObject var lighting: SceneLightingController
+
+    var body: some View {
+        Button(lighting.configuration == .warmTest ? "Lighting: Warm Test" : "Lighting: Default") {
+            lighting.apply(lighting.configuration == .warmTest ? .default : .warmTest)
+        }
+        .buttonStyle(.borderedProminent)
+        .accessibilityLabel("Debug virtual lighting")
+        .accessibilityValue(lighting.configuration == .warmTest ? "Warm Test" : "Default")
+        .accessibilityHint("Toggles the scene's test light. Place an object first.")
+    }
+}
+#endif
