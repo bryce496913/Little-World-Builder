@@ -122,6 +122,9 @@ private struct WorldSaveBanner: View {
 /// Always available, independently of object selection or animation pause.
 private struct SceneLightingControl: View {
     @ObservedObject var lighting: SceneLightingController
+#if DEBUG
+    @EnvironmentObject var worldManager: WorldManager
+#endif
 
     private var selection: String {
         switch lighting.configuration {
@@ -132,6 +135,14 @@ private struct SceneLightingControl: View {
         case .warmTest: return "Warm Test (Debug)"
 #endif
         }
+    }
+
+    private var architecturalLabel: String {
+#if DEBUG
+        return lighting.architecturalPreviewEnabled ? " · Architecture Preview" : ""
+#else
+        return ""
+#endif
     }
 
     var body: some View {
@@ -145,9 +156,17 @@ private struct SceneLightingControl: View {
             }
 #if DEBUG
             Button("Warm Test (Debug)") { lighting.apply(.warmTest) }
+            Toggle("Preview Architectural Illumination (Debug)", isOn: Binding(
+                get: { lighting.architecturalPreviewEnabled },
+                set: { lighting.setArchitecturalPreview($0) }))
+            Button("Copy Architectural Runtime Report (Debug)") {
+                if let report = try? worldManager.environmentalMaterials.architecturalReport() {
+                    UIPasteboard.general.string = report
+                }
+            }
 #endif
         } label: {
-            Text("Lighting: \(selection)")
+            Text("Lighting: \(selection)" + architecturalLabel)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(AppTheme.text)
                 .multilineTextAlignment(.center)
@@ -161,7 +180,7 @@ private struct SceneLightingControl: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Virtual world lighting")
-        .accessibilityValue(selection)
+        .accessibilityValue(selection + architecturalLabel)
         .accessibilityHint("Choose Default, follow iPhone time, or a fixed manual time of day.")
     }
 }

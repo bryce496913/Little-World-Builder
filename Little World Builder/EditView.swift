@@ -140,6 +140,8 @@ private struct RuntimeMaterialInspector: View {
     @State private var unrelated = "Not checked"
     @State private var animation = "Not checked"
     @State private var phase = "Placed"
+    @State private var visualDecision = "pending"
+    @State private var restoredCorrect = "Not checked"
 
     private func answer(_ title: String, value: Binding<String>) -> some View {
         Picker(title, selection: value) {
@@ -160,7 +162,10 @@ private struct RuntimeMaterialInspector: View {
                 entityPath: slot.entityPath, childIndices: slot.childIndices,
                 materialIndex: slot.index, materialType: slot.materialType,
                 previewSupported: slot.supportsEmissionPreview, visibleRegion: visibleRegion,
-                isolated: isolated, unrelatedGeometry: unrelated, animationFunctional: animation, phase: phase))
+                isolated: isolated, unrelatedGeometry: unrelated, animationFunctional: animation, phase: phase,
+                architecturalObservation: worldManager.environmentalMaterials.architecturalObservations[instanceID],
+                visualDecision: visualDecision, correctAfterRestoration: restoredCorrect))
+            if ["rejected", "skip", "requires separation"].contains(visualDecision) { worldManager.environmentalMaterials.rejectArchitectural(instanceID) }
             UIPasteboard.general.string = try sceneManager.materialReports.json()
             errorMessage = "Recorded and copied session report (latest 256 observations). Copy before leaving the builder."
         } catch { errorMessage = "Selector changed or could not be reported. Reopen the inspector." }
@@ -182,6 +187,10 @@ private struct RuntimeMaterialInspector: View {
                     answer("Independently isolated", value: $isolated)
                     answer("Unrelated geometry affected", value: $unrelated)
                     answer("Animation still functional", value: $animation)
+                    answer("Correct after restoration", value: $restoredCorrect)
+                    Picker("Visual decision (does not approve Release)", selection: $visualDecision) {
+                        ForEach(["pending", "accepted", "rejected", "skip", "requires separation"], id: \.self) { Text($0) }
+                    }
                     Picker("Instance phase", selection: $phase) {
                         Text("Placed").tag("Placed")
                         Text("Restored").tag("Restored")
@@ -195,7 +204,7 @@ private struct RuntimeMaterialInspector: View {
                         Button {
                             probe.reset()
                             selectedSlot = slot
-                            visibleRegion = ""; isolated = "Not checked"; unrelated = "Not checked"; animation = "Not checked"
+                            visibleRegion = ""; isolated = "Not checked"; unrelated = "Not checked"; animation = "Not checked"; visualDecision = "pending"; restoredCorrect = "Not checked"
                             guard slot.supportsEmissionPreview else {
                                 errorMessage = "Unsupported material: inspection/report only."; return
                             }

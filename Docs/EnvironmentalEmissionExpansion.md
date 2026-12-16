@@ -100,3 +100,7 @@ Automated host validation and Apple-tool availability are recorded with this PR.
 - Debug Simulator, Release Simulator, generic iOS Debug and generic iOS Release build commands attempted: unavailable for the same reason. No Apple SDK, RealityKit runtime or physical iPhone is available here. Compilation and new runtime/device verification remain pending; no new selector is declared verified.
 
 **Stop gate:** D.1 investigative implementation and handoff prepared; D.2 remains on hold pending Bryce’s verified material mappings. No production expansion is included.
+
+## Pass 072D.2A — guarded architectural investigation
+
+See [ArchitecturalIllumination.md](ArchitecturalIllumination.md) for the nine **Debug-only** automatic proposals, exact package checks, observed-layout contract, reporting and consolidated village checklist. The existing five verified production entries and profiles remain unchanged. The 072D.1 stop gate has now been extended by explicit user authorization for this Debug experiment; no new mapping is approved for Release. All nine physical-device results remain pending (Log Cabin index 5 alone was user-identified earlier). Natural/magical candidates are excluded. PR #77's mapping investigation was referenced without merging it.
