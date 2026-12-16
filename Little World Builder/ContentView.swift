@@ -50,6 +50,9 @@ struct ContentView: View {
             self.modelsViewModel.fetchData()
         }
         .onDisappear {
+#if DEBUG
+            self.sceneManager.materialReports.clear()
+#endif
             self.sceneManager.lighting.endSession()
             self.worldManager.clearSelection()
             self.worldManager.resetBuilderSessionAnimationState()
