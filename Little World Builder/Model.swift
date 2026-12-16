@@ -67,6 +67,9 @@ final class Model: ObservableObject, Identifiable {
                 }
             }, receiveValue: { entity in
                 self.modelEntity = entity
+#if DEBUG
+                RuntimeMaterialDiagnostics.log(entity, assetID: self.id, stage: "loaded-template")
+#endif
                 self.finishLoad(success: true, error: nil)
             })
     }

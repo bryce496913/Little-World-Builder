@@ -4,6 +4,10 @@ import RealityKit
 struct EditView: View {
     @EnvironmentObject var worldManager: WorldManager
 
+#if DEBUG
+    @State private var showsMaterialProbe = false
+#endif
+
     private var record: PlacedAssetRecord? {
         guard let id = worldManager.interactionState.selection?.instanceID else { return nil }
         return worldManager.record(for: id)
@@ -51,6 +55,11 @@ struct EditView: View {
                         .multilineTextAlignment(.center)
                 }
             }
+#if DEBUG
+            if let record, RuntimeMaterialDiagnostics.pilotIDs.contains(record.catalogAssetID) {
+                AppButton("Inspect Materials (Debug)", systemImage: "magnifyingglass") { showsMaterialProbe = true }
+            }
+#endif
             AppButton("Reset Height", systemImage: "arrow.counterclockwise", style: .secondary) {
                 worldManager.resetSelectedHeight()
             }
@@ -73,6 +82,13 @@ struct EditView: View {
         .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(AppTheme.highlight, lineWidth: 1))
         .padding(.horizontal, 16)
         .padding(.bottom, 24)
+#if DEBUG
+        .sheet(isPresented: $showsMaterialProbe) {
+            if let id = record?.id {
+                RuntimeMaterialInspector(instanceID: id).environmentObject(worldManager)
+            }
+        }
+#endif
     }
 
     private var heightText: String {
@@ -107,3 +123,59 @@ struct EditView: View {
         if let id = record?.id { worldManager.select(instanceID: id) }
     }
 }
+
+#if DEBUG
+/// Explicitly chosen live slots only: no hard-coded USD name/index-to-part mapping.
+private struct RuntimeMaterialInspector: View {
+    @EnvironmentObject var worldManager: WorldManager
+    @Environment(\.dismiss) private var dismiss
+    let instanceID: UUID
+    @StateObject private var probe = RuntimeMaterialProbe()
+    @State private var slots: [RuntimeMaterialSlot] = []
+    @State private var errorMessage: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text("Unverified runtime slots. Choose one to preview magenta emission, then check which visible part changes. No production emission is enabled.")
+                    Text(probe.message)
+                    if let errorMessage { Text(errorMessage) }
+                    Button("Restore authored material") { probe.reset(); errorMessage = nil }
+                }
+                Section("Imported material slots") {
+                    ForEach(slots) { slot in
+                        Button {
+                            do {
+                                try probe.preview(RuntimeMaterialSelector(slot), instanceID: instanceID, manager: worldManager)
+                                errorMessage = nil
+                            } catch {
+                                errorMessage = "Slot unavailable, ambiguous, changed, or unsupported. Original appearance retained."
+                            }
+                        } label: {
+                            VStack(alignment: .leading) {
+                                Text(slot.label)
+                                Text("Child indices: \(slot.childIndices); \(slot.materialType)").font(.caption)
+                                if !slot.supportsEmissionPreview { Text("Unsupported material: inspection only").font(.caption) }
+                            }
+                        }
+                        .disabled(!slot.supportsEmissionPreview)
+                    }
+                }
+            }
+            .navigationTitle("Materials (Debug)")
+            .toolbar { Button("Done") { probe.reset(); dismiss() } }
+        }
+        .onAppear {
+            guard let record = worldManager.record(for: instanceID), let entity = record.entity else { return }
+            slots = RuntimeMaterialDiagnostics.slots(in: entity)
+            RuntimeMaterialDiagnostics.log(entity, assetID: record.catalogAssetID, stage: "debug-inspector")
+        }
+        .onReceive(worldManager.objectWillChange) { _ in
+            // Published changes arrive before the mutation. Check registration on the next main-actor turn.
+            Task { @MainActor in probe.prune(using: worldManager) }
+        }
+        .onDisappear { probe.reset(); slots.removeAll() }
+    }
+}
+#endif
