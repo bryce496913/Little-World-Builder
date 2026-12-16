@@ -23,9 +23,17 @@ struct ContentView: View {
         ZStack(alignment: .bottom) {
             ARViewContainer()
 
-            VStack {
+            VStack(alignment: .trailing, spacing: 12) {
                 ARTopBar(onMenu: { dismiss() })
-                Spacer()
+#if DEBUG
+                DebugSceneLightingToggle(lighting: sceneManager.lighting)
+                    .padding(.horizontal, 16)
+#endif
+                if let feedback = saveConfirmation.feedback {
+                    WorldSaveBanner(feedback: feedback)
+                        .padding(.horizontal, 16)
+                }
+                Spacer(minLength: 0)
             }
 
             if self.placementSettings.selectedModel != nil || self.worldManager.pendingWorldForPlacement != nil {
@@ -37,20 +45,6 @@ struct ContentView: View {
             }
         }
         .environmentObject(saveConfirmation)
-        .overlay(alignment: .top) {
-            if let feedback = saveConfirmation.feedback {
-                WorldSaveBanner(feedback: feedback)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 106)
-            }
-        }
-#if DEBUG
-        .overlay(alignment: .topTrailing) {
-            DebugSceneLightingToggle(lighting: sceneManager.lighting)
-                .padding(.top, 106)
-                .padding(.trailing, 16)
-        }
-#endif
         .background(AppTheme.background)
         .edgesIgnoringSafeArea(.all)
         .navigationBarHidden(true)
@@ -130,10 +124,22 @@ private struct DebugSceneLightingToggle: View {
     @ObservedObject var lighting: SceneLightingController
 
     var body: some View {
-        Button(lighting.configuration == .warmTest ? "Lighting: Warm Test" : "Lighting: Default") {
+        Button {
             lighting.apply(lighting.configuration == .warmTest ? .default : .warmTest)
+        } label: {
+            Text(lighting.configuration == .warmTest ? "Lighting: Warm Test" : "Lighting: Default")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(AppTheme.text)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .background(AppTheme.surface.opacity(0.96))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(AppTheme.accent, lineWidth: 1))
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.plain)
         .accessibilityLabel("Debug virtual lighting")
         .accessibilityValue(lighting.configuration == .warmTest ? "Warm Test" : "Default")
         .accessibilityHint("Toggles the scene's test light. Place an object first.")
