@@ -286,28 +286,86 @@ final class SelectionOutlineController {
     }
 }
 
-/// Session-only virtual lighting. The AR camera and estimated environment are never modified.
-/// Owned by SceneManager, not by a placed asset or the animation manager.
+/// Profiles are shared by the local-clock sampler and Manual controls.
+enum SceneTimeOfDay: String, CaseIterable {
+    case morning = "Morning", day = "Day", evening = "Evening", night = "Night"
+
+    var profile: SceneLightingProfile {
+        switch self {
+        case .morning: return .init(color: [1, 0.76, 0.50], intensity: 1300, environmentOffset: 0)
+        case .day: return .init(color: [1, 0.98, 0.92], intensity: 1000, environmentOffset: 0)
+        case .evening: return .init(color: [1, 0.56, 0.30], intensity: 1100, environmentOffset: -0.3)
+        case .night: return .init(color: [0.48, 0.62, 1], intensity: 160, environmentOffset: -1.5)
+        }
+    }
+}
+
+struct SceneLightingProfile: Equatable {
+    let color: SIMD3<Float>
+    let intensity: Float
+    /// Relative to the ARView's original virtual environment intensity, never camera exposure.
+    let environmentOffset: Float
+
+    static func automatic(at date: Date, calendar: Calendar) -> Self {
+        let parts = calendar.dateComponents([.hour, .minute, .second], from: date)
+        let hour = Double(parts.hour ?? 0) + Double(parts.minute ?? 0) / 60 + Double(parts.second ?? 0) / 3600
+        // Equal Night endpoints ensure a continuous midnight wrap, including after time-zone changes.
+        let keys: [(Double, SceneTimeOfDay)] = [(0, .night), (5, .night), (7, .morning),
+            (12, .day), (15, .day), (18, .evening), (22, .night), (24, .night)]
+        for index in 1..<keys.count where hour <= keys[index].0 {
+            let left = keys[index - 1], right = keys[index]
+            if hour == right.0 { return right.1.profile }
+            let t = Float((hour - left.0) / (right.0 - left.0))
+            let a = left.1.profile, b = right.1.profile
+            return .init(color: a.color + (b.color - a.color) * t,
+                         intensity: a.intensity + (b.intensity - a.intensity) * t,
+                         environmentOffset: a.environmentOffset + (b.environmentOffset - a.environmentOffset) * t)
+        }
+        return SceneTimeOfDay.night.profile
+    }
+}
+
+/// The existing session owner controls one light and virtual environment intensity in place.
 @MainActor
 final class SceneLightingController: ObservableObject {
     enum Configuration: Equatable {
-        case `default`
+        case `default`, automatic, manual(SceneTimeOfDay)
 #if DEBUG
         case warmTest
 #endif
     }
 
     @Published private(set) var configuration: Configuration = .default
+    @Published private(set) var resolvedProfile: SceneLightingProfile?
     private weak var worldAnchor: AnchorEntity?
+    private weak var arView: ARView?
+    private var originalEnvironmentIntensity: Float?
     private var isSessionActive = false
-#if DEBUG
-    private var warmLight: DirectionalLight?
-#endif
+    private var sceneLight: DirectionalLight?
+    private let now: () -> Date
+    private let calendar: () -> Calendar
+    private let notifications: NotificationCenter
+    private var clockTimer: AnyCancellable?
+    private var clockObservers: [AnyCancellable] = []
+    var isObservingClock: Bool { clockTimer != nil }
+
+    init(now: @escaping () -> Date = Date.init,
+         calendar: @escaping () -> Calendar = { Calendar.autoupdatingCurrent },
+         notifications: NotificationCenter = .default) {
+        self.now = now; self.calendar = calendar; self.notifications = notifications
+    }
 
     func beginSession() { endSession(); isSessionActive = true }
 
-    /// Clear detaches the light but deliberately retains the current session configuration.
-    /// A newly placed/restored world's existing anchor receives the same light in place.
+    func bind(to view: ARView) {
+        guard isSessionActive, arView !== view else { return }
+        restoreEnvironment()
+        arView = view
+        originalEnvironmentIntensity = view.environment.lighting.intensityExponent
+        updateLight()
+    }
+
+    /// Clear detaches the light but keeps the mode and clock within this builder session.
     func attach(to anchor: AnchorEntity?) {
         guard isSessionActive else { return }
         worldAnchor = anchor
@@ -317,6 +375,22 @@ final class SceneLightingController: ObservableObject {
     func apply(_ configuration: Configuration) {
         guard isSessionActive else { return }
         self.configuration = configuration
+        stopClock()
+        if configuration == .automatic { startClock() }
+        refreshFromClock()
+    }
+
+    /// Also used by foreground / significant-clock-change notifications. Never accumulates time.
+    func refreshFromClock() {
+        guard isSessionActive else { return }
+        switch configuration {
+        case .default: resolvedProfile = nil
+        case .automatic: resolvedProfile = .automatic(at: now(), calendar: calendar())
+        case .manual(let time): resolvedProfile = time.profile
+#if DEBUG
+        case .warmTest: resolvedProfile = .init(color: [1, 0.72, 0.45], intensity: 1500, environmentOffset: 0)
+#endif
+        }
         updateLight()
     }
 
@@ -324,34 +398,57 @@ final class SceneLightingController: ObservableObject {
 
     func endSession() {
         isSessionActive = false
-#if DEBUG
-        warmLight?.removeFromParent()
-        warmLight = nil
-#endif
-        worldAnchor = nil
-        configuration = .default
+        stopClock()
+        sceneLight?.removeFromParent(); sceneLight = nil
+        restoreEnvironment()
+        arView = nil; originalEnvironmentIntensity = nil; worldAnchor = nil
+        configuration = .default; resolvedProfile = nil
+    }
+
+    private func startClock() {
+        clockTimer = Timer.publish(every: 60, on: .main, in: .common).autoconnect().sink { [weak self] _ in
+            Task { @MainActor [weak self] in self?.refreshFromClock() }
+        }
+        for name in [UIApplication.didBecomeActiveNotification, UIApplication.significantTimeChangeNotification,
+                     NSNotification.Name.NSSystemClockDidChange, NSNotification.Name.NSSystemTimeZoneDidChange] {
+            clockObservers.append(notifications.publisher(for: name).sink { [weak self] _ in
+                Task { @MainActor [weak self] in self?.refreshFromClock() }
+            })
+        }
+    }
+
+    private func stopClock() {
+        clockTimer?.cancel(); clockTimer = nil
+        clockObservers.forEach { $0.cancel() }; clockObservers.removeAll()
+    }
+
+    private func restoreEnvironment() {
+        if let arView, let originalEnvironmentIntensity {
+            arView.environment.lighting.intensityExponent = originalEnvironmentIntensity
+        }
     }
 
     private func updateLight() {
-#if DEBUG
-        guard configuration == .warmTest, let worldAnchor else {
-            warmLight?.removeFromParent()
-            return
+        guard let profile = resolvedProfile else {
+            sceneLight?.removeFromParent(); restoreEnvironment(); return
         }
+        if let arView, let originalEnvironmentIntensity {
+            arView.environment.lighting.intensityExponent = originalEnvironmentIntensity + profile.environmentOffset
+        }
+        guard let worldAnchor else { sceneLight?.removeFromParent(); return }
         let light: DirectionalLight
-        if let existing = warmLight { light = existing }
+        if let existing = sceneLight { light = existing }
         else {
-            light = DirectionalLight()
-            light.name = "debug-scene-warm-light"
+            light = DirectionalLight(); light.name = "scene-virtual-light"
             light.components.set(NonSelectableComponent())
-            light.light.color = UIColor(red: 1, green: 0.72, blue: 0.45, alpha: 1)
-            light.light.intensity = 1500
-            // No shadow component; the warm key supplements existing estimated AR lighting.
+            // Same shadow-free native light path confirmed by Bryce on iPhone.
             light.orientation = simd_quatf(angle: -.pi / 3, axis: [1, 0, 0])
                 * simd_quatf(angle: .pi / 5, axis: [0, 1, 0])
-            warmLight = light
+            sceneLight = light
         }
+        light.light.color = UIColor(red: CGFloat(profile.color.x), green: CGFloat(profile.color.y),
+                                    blue: CGFloat(profile.color.z), alpha: 1)
+        light.light.intensity = profile.intensity
         if light.parent !== worldAnchor { worldAnchor.addChild(light) }
-#endif
     }
 }
