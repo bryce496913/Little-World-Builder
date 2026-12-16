@@ -115,9 +115,9 @@ Existing placement, animation, persistence, scene lighting and Pass 072B probe t
 
 **Apple checks could not execute:** focused XCTest, full XCTest, Debug/Release Simulator builds, generic iOS Debug/Release builds. Every attempted command was unavailable because `xcodebuild` is missing on this Linux host (exit 127). No new tests, compilation, Simulator run or new physical-iPhone production-emission checks are claimed passed. No new binaries or project wiring changed.
 
-On a Mac with Xcode 16+ / iOS 18+ support, choose a concrete Simulator UUID for test destinations, run the full `Little_World_BuilderTests` suite and the four build variants above, then sign/install for the following device acceptance. If the pinned root layout fails under that SDK, leave the original appearance and investigate; do not change selectors to a nearby slot.
+On a Mac with Xcode 16+ / iOS 18+ support, choose a concrete Simulator UUID for test destinations, run the full `Little_World_BuilderTests` suite and the four build variants above, then sign/install for any additional device checks; consolidated acceptance is recorded below. If the pinned root layout fails under that SDK, leave the original appearance and investigate; do not change selectors to a nearby slot.
 
-## Pending production physical-iPhone acceptance (55 checks)
+## Historical granular production physical-iPhone checklist (55 steps)
 
 Record iPhone model, iOS version, tested commit, ambient lighting, observed visual defects and any measured performance issue. **The previous 30 passed checks do not mark these 55 as passed.**
 
@@ -194,6 +194,22 @@ Record iPhone model, iOS version, tested commit, ambient lighting, observed visu
 54. Leave/reopen builder.
 55. Confirm Default and no stale material state.
 
+## Bryce’s consolidated production acceptance (Pass 072D.1 record)
+
+| Category | Reported iPhone result |
+| --- | --- |
+| Small Cottage | 7/7 passed |
+| Campfire | 5/5 passed |
+| Lighthouse | 5/5 passed |
+| Lighting and animation controls | 5/5 passed |
+| Debug inspector | 3/3 passed |
+| Persistence and lifecycle | 8/8 passed |
+| Total B.3 | **33/33 passed** |
+
+Together with B.2’s 30/30, this is **63 reported successful device checks**. Cottage, Campfire and Lighthouse are device-accepted production pilots. Bryce confirmed automatic profile response, new-placement inheritance, Default authored restoration, isolation, animation and individual/global pause compatibility, Debug precedence, saved-world restoration, unchanged transforms, independent editing, repeated Clear/Restore and session cleanup. No visual issues, stale behavior or slowdown were reported. Absence of observed slowdown is not a measured performance improvement.
+
+The exact tested commit, iPhone model and iOS version were not supplied. This consolidated report does **not** mark each item of the historical granular 55-step checklist as individually executed. New expansion candidates remain unverified; see [072D.1 handoff](EnvironmentalEmissionExpansion.md).
+
 ## Decision and scope
 
-Production implementation is prepared for the five device-verified slots only. **Mac compilation/XCTest and the new production-device acceptance are pending.** No new Claude separation task is required for these slots. No lantern-only Lighthouse control, individual-window controls, extra effects, animation changes, assets, manifest changes, preferences or save-schema changes are included. Do not expand beyond these pilots until Bryce approves the resulting appearance.
+Production implementation is prepared for the five device-verified slots only. **The three production pilots are device-accepted via the consolidated report above. Mac compilation/XCTest remain unavailable on this Linux host.** No new Claude separation task is required for these slots. No lantern-only Lighthouse control, individual-window controls, extra effects, animation changes, assets, manifest changes, preferences or save-schema changes are included. Do not expand beyond these pilots until Bryce approves the resulting appearance.

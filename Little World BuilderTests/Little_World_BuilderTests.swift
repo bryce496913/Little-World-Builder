@@ -3010,6 +3010,87 @@ extension Little_World_BuilderTests {
             XCTAssertEqual(restored.transform.matrix, placed.transform.matrix)
         }
     }
+    @MainActor
+    func testShippedExpansionCandidatesExposeSlotsOnLoadedPlacedAndRestoredCopies() async throws {
+        let entries = try manifest()
+        for id in RuntimeMaterialDiagnostics.candidateIDs.sorted() {
+            let entry = try XCTUnwrap(entries.first { $0.id == id })
+            let model = Model(entry: entry, assetURL: root.appendingPathComponent("App Ready USDZ/\(entry.fileName)"))
+            let loaded = expectation(description: "Load shipped material pilot \(id)")
+            model.asyncLoadModelEntity { success, error in
+                XCTAssertTrue(success, String(describing: error)); loaded.fulfill()
+            }
+            await fulfillment(of: [loaded], timeout: 30)
+            let source = try XCTUnwrap(model.modelEntity)
+            XCTAssertFalse(RuntimeMaterialDiagnostics.slots(in: source).isEmpty, id)
+            let placed = try XCTUnwrap(model.makePlacementEntity(using: .identity))
+            let manager = WorldManager(), anchor = AnchorEntity(world: .zero), buildRoot = Entity()
+            anchor.addChild(buildRoot); manager.activate(anchor: anchor, buildRoot: buildRoot)
+            buildRoot.addChild(placed); let instanceID = UUID(); manager.register(placed, model: model, instanceID: instanceID)
+            RuntimeMaterialDiagnostics.log(placed, assetID: id, stage: "test-placed-clone")
+            let saved = try XCTUnwrap(ScenePersistenceHelper.makeWorld(from: manager)?.placedAssets.first)
+            let restoredRoot = Entity(), restored = source.clone(recursive: true)
+            restoredRoot.addChild(restored)
+            XCTAssertTrue(SavedPlacedAssetRestorer.apply(saved, to: restored, under: restoredRoot))
+            let restoredManager = WorldManager(), restoredAnchor = AnchorEntity(world: SIMD3<Float>(1, 0, 2))
+            restoredAnchor.addChild(restoredRoot)
+            restoredManager.activate(anchor: restoredAnchor, buildRoot: restoredRoot)
+            restoredManager.register(restored, model: model, instanceID: saved.id)
+            RuntimeMaterialDiagnostics.log(restored, assetID: id, stage: "test-restored-clone")
+            for entity in [placed, restored] {
+                let slots = RuntimeMaterialDiagnostics.slots(in: entity)
+                XCTAssertFalse(slots.isEmpty, id)
+                // No guessed SearchBeam/Part5/Mesh_5 selectors and no automatic override.
+                // This records import structure, not visual semantic independence.
+            }
+            XCTAssertEqual(restored.transform.matrix, placed.transform.matrix)
+        }
+    }
+    func testExpansionEligibilityDoesNotExpandProductionRegistry() throws {
+        XCTAssertEqual(RuntimeMaterialDiagnostics.candidateIDs.count, 16)
+        XCTAssertEqual(RuntimeMaterialDiagnostics.inspectableIDs.count, 18)
+        XCTAssertFalse(RuntimeMaterialDiagnostics.inspectableIDs.contains("rock"))
+        XCTAssertTrue(RuntimeMaterialDiagnostics.candidateIDs.isSubset(of: Set(try manifest().map(\.id))))
+        XCTAssertEqual(EnvironmentalMaterialConfiguration.registry.count, 5)
+        XCTAssertEqual(Set(EnvironmentalMaterialConfiguration.registry.map(\.assetID)), RuntimeMaterialDiagnostics.pilotIDs)
+    }
+
+    @MainActor
+    func testCandidateReportsRoundTripReplaceBoundAndClearWithoutApproval() throws {
+        let reports = RuntimeMaterialReports()
+        var finding = RuntimeMaterialFinding(assetID: "dock", instanceID: UUID(), entityPath: ["quoted\"/node"],
+            childIndices: [1, 2], materialIndex: 3, materialType: "observed", previewSupported: false,
+            visibleRegion: "Unknown\nfixture", isolated: "Not checked", unrelatedGeometry: "Not checked",
+            animationFunctional: "Not checked", phase: "Placed")
+        reports.record(finding)
+        XCTAssertEqual(try JSONDecoder().decode([RuntimeMaterialFinding].self, from: Data(reports.json().utf8)), [finding])
+        finding.visibleRegion = "Deck also affected"; reports.record(finding)
+        XCTAssertEqual(reports.findings.count, 1)
+        finding.phase = "Restored"; reports.record(finding)
+        XCTAssertEqual(reports.findings.count, 2)
+        for _ in 0..<260 { finding.instanceID = UUID(); reports.record(finding) }
+        XCTAssertEqual(reports.findings.count, 256)
+        reports.clear(); XCTAssertTrue(reports.findings.isEmpty)
+    }
+
+    @MainActor
+    func testCandidatePreviewRestoresAndDoesNotRegisterProductionBinding() throws {
+        let (manager, _, source, copies) = emissionFixture("log_cabin")
+        let (id, entity) = copies[0]
+        let slot = try XCTUnwrap(RuntimeMaterialDiagnostics.slots(in: entity).first)
+        let probe = RuntimeMaterialProbe()
+        try probe.preview(RuntimeMaterialSelector(slot), instanceID: id, manager: manager)
+        XCTAssertEqual((source.model?.materials[0] as? PhysicallyBasedMaterial)?.emissiveIntensity, 0.4)
+        XCTAssertEqual((copies[1].1.model?.materials[0] as? PhysicallyBasedMaterial)?.emissiveIntensity, 0.4)
+        manager.environmentalMaterials.apply(.night)
+        probe.reset()
+        XCTAssertEqual((entity.model?.materials[0] as? PhysicallyBasedMaterial)?.emissiveIntensity, 0.4)
+        XCTAssertEqual(manager.environmentalMaterials.bindingCount, 0)
+        try probe.preview(RuntimeMaterialSelector(slot), instanceID: id, manager: manager)
+        manager.environmentalMaterials.endSession(); probe.prune(using: manager)
+        XCTAssertNil(probe.activeInstanceID)
+    }
+
 #endif
 
     // MARK: - Production environmental emission

@@ -56,7 +56,7 @@ struct EditView: View {
                 }
             }
 #if DEBUG
-            if let record, RuntimeMaterialDiagnostics.pilotIDs.contains(record.catalogAssetID) {
+            if let record, RuntimeMaterialDiagnostics.inspectableIDs.contains(record.catalogAssetID) {
                 AppButton("Inspect Materials (Debug)", systemImage: "magnifyingglass") { showsMaterialProbe = true }
             }
 #endif
@@ -134,6 +134,37 @@ private struct RuntimeMaterialInspector: View {
     @StateObject private var probe = RuntimeMaterialProbe()
     @State private var slots: [RuntimeMaterialSlot] = []
     @State private var errorMessage: String?
+    @State private var selectedSlot: RuntimeMaterialSlot?
+    @State private var visibleRegion = ""
+    @State private var isolated = "Not checked"
+    @State private var unrelated = "Not checked"
+    @State private var animation = "Not checked"
+    @State private var phase = "Placed"
+
+    private func answer(_ title: String, value: Binding<String>) -> some View {
+        Picker(title, selection: value) {
+            ForEach(["Not checked", "Yes", "No", "Not applicable"], id: \.self) { Text($0) }
+        }
+    }
+
+    private func recordAndCopy() {
+        guard let slot = selectedSlot, let record = worldManager.record(for: instanceID),
+              let entity = record.entity, entity.parent === worldManager.buildRoot else {
+            errorMessage = "Instance is no longer active."; return
+        }
+        // Re-resolve before recording; do not label stale observations as current selectors.
+        do {
+            _ = try RuntimeMaterialDiagnostics.resolve(RuntimeMaterialSelector(slot), in: entity)
+            sceneManager.materialReports.record(.init(
+                assetID: record.catalogAssetID, instanceID: instanceID,
+                entityPath: slot.entityPath, childIndices: slot.childIndices,
+                materialIndex: slot.index, materialType: slot.materialType,
+                previewSupported: slot.supportsEmissionPreview, visibleRegion: visibleRegion,
+                isolated: isolated, unrelatedGeometry: unrelated, animationFunctional: animation, phase: phase))
+            UIPasteboard.general.string = try sceneManager.materialReports.json()
+            errorMessage = "Recorded and copied session report (latest 256 observations). Copy before leaving the builder."
+        } catch { errorMessage = "Selector changed or could not be reported. Reopen the inspector." }
+    }
 
     var body: some View {
         NavigationStack {
@@ -144,9 +175,30 @@ private struct RuntimeMaterialInspector: View {
                     if let errorMessage { Text(errorMessage) }
                     Button("Restore current lighting appearance") { probe.reset(); errorMessage = nil }
                 }
+                Section("Selector report — observations, not approval") {
+                    Text("Asset: \(worldManager.record(for: instanceID)?.catalogAssetID ?? "Unavailable"); \(slots.count) discovered slots")
+                    if let slot = selectedSlot { Text(slot.label).textSelection(.enabled) }
+                    TextField("Visible region affected", text: $visibleRegion)
+                    answer("Independently isolated", value: $isolated)
+                    answer("Unrelated geometry affected", value: $unrelated)
+                    answer("Animation still functional", value: $animation)
+                    Picker("Instance phase", selection: $phase) {
+                        Text("Placed").tag("Placed")
+                        Text("Restored").tag("Restored")
+                    }
+                    Button("Record and Copy Material Report") { recordAndCopy() }
+                        .disabled(selectedSlot == nil || visibleRegion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Text("Reports contain tester observations and observed selectors only. No new production mapping is enabled. Session reports clear when leaving the builder.").font(.caption)
+                }
                 Section("Imported material slots") {
                     ForEach(slots) { slot in
                         Button {
+                            probe.reset()
+                            selectedSlot = slot
+                            visibleRegion = ""; isolated = "Not checked"; unrelated = "Not checked"; animation = "Not checked"
+                            guard slot.supportsEmissionPreview else {
+                                errorMessage = "Unsupported material: inspection/report only."; return
+                            }
                             do {
                                 try probe.preview(RuntimeMaterialSelector(slot), instanceID: instanceID, manager: worldManager)
                                 errorMessage = nil
@@ -160,7 +212,6 @@ private struct RuntimeMaterialInspector: View {
                                 if !slot.supportsEmissionPreview { Text("Unsupported material: inspection only").font(.caption) }
                             }
                         }
-                        .disabled(!slot.supportsEmissionPreview)
                     }
                 }
             }

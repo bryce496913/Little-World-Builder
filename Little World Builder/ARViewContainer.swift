@@ -10,6 +10,9 @@ struct ARViewContainer: UIViewRepresentable {
     @EnvironmentObject var worldManager: WorldManager
 
     func makeUIView(context: Context) -> CustomARView {
+#if DEBUG
+        sceneManager.materialReports.clear()
+#endif
         sceneManager.lighting.beginSession()
         sceneManager.clearCurrentScene()
         worldManager.resetActiveWorld()
@@ -273,6 +276,9 @@ struct ARViewContainer: UIViewRepresentable {
 @MainActor
 final class SceneManager: ObservableObject {
     let lighting = SceneLightingController()
+#if DEBUG
+    let materialReports = RuntimeMaterialReports()
+#endif
     @Published var isPersistenceAvailable=false
     weak var arView:CustomARView?
     var activeAnchor:AnchorEntity? { didSet {

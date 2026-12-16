@@ -788,6 +788,13 @@ enum RuntimeMaterialProbeError: Error, Equatable {
 enum RuntimeMaterialDiagnostics {
     static let pilotIDs: Set<String> = ["lighthouse", "campfire", "small_cottage"]
 
+    static let candidateIDs: Set<String> = [
+        "log_cabin", "beach_hut", "fishing_shack", "windmill", "dock", "lighthouse",
+        "watch_tower", "fishing_boat", "pirate_ship", "boiling_magical_springs",
+        "swampy_green_bubbling_water", "jellyfish", "large_mushroom", "mushrooms", "coral", "volcano_island"
+    ]
+    static let inspectableIDs = pilotIDs.union(candidateIDs)
+
     static func slots(in root: Entity) -> [RuntimeMaterialSlot] {
         var result: [RuntimeMaterialSlot] = []
         func visit(_ entity: Entity, path: [String], indices: [Int]) {
@@ -824,7 +831,7 @@ enum RuntimeMaterialDiagnostics {
 
     /// One-shot at actual loader/placement/restore boundaries, never from SceneEvents.Update.
     static func log(_ root: Entity, assetID: String, stage: String) {
-        guard pilotIDs.contains(assetID) else { return }
+        guard inspectableIDs.contains(assetID) else { return }
         print("MATERIAL-PROBE \(assetID) stage=\(stage) root=\(root.name) clips=\(root.availableAnimations.count)")
         func visit(_ entity: Entity, path: [String], indices: [Int]) {
             let label = path.isEmpty ? "<root>" : path.joined(separator: "/")
@@ -843,6 +850,42 @@ enum RuntimeMaterialDiagnostics {
     }
 }
 
+/// Value-only observations. Unknown answers remain explicit; recording never approves a selector.
+struct RuntimeMaterialFinding: Codable, Equatable {
+    var assetID: String
+    var instanceID: UUID
+    var entityPath: [String]
+    var childIndices: [Int]
+    var materialIndex: Int
+    var materialType: String
+    var previewSupported: Bool
+    var visibleRegion: String
+    var isolated: String
+    var unrelatedGeometry: String
+    var animationFunctional: String
+    var phase: String
+}
+
+@MainActor
+final class RuntimeMaterialReports: ObservableObject {
+    @Published private(set) var findings: [RuntimeMaterialFinding] = []
+    func record(_ finding: RuntimeMaterialFinding) {
+        findings.removeAll {
+            $0.instanceID == finding.instanceID && $0.entityPath == finding.entityPath &&
+            $0.materialIndex == finding.materialIndex && $0.phase == finding.phase
+        }
+        findings.append(finding)
+        // Session-local metadata only. Bound retained observations; no entities or materials retained.
+        if findings.count > 256 { findings.removeFirst(findings.count - 256) }
+    }
+    func clear() { findings.removeAll() }
+    func json() throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return String(decoding: try encoder.encode(findings), as: UTF8.self)
+    }
+}
+
 /// A single explicit slot experiment, never an automatic environmental-emission policy.
 /// Weak entities and value-copy PBR edits keep the template/other copies untouched.
 @MainActor
@@ -855,7 +898,7 @@ final class RuntimeMaterialProbe: ObservableObject {
 
     func preview(_ selector: RuntimeMaterialSelector, instanceID: UUID, manager: WorldManager) throws {
         reset()
-        guard let record = manager.record(for: instanceID), RuntimeMaterialDiagnostics.pilotIDs.contains(record.catalogAssetID),
+        guard let record = manager.record(for: instanceID), RuntimeMaterialDiagnostics.inspectableIDs.contains(record.catalogAssetID),
               let root = record.entity, root.parent === manager.buildRoot else { throw RuntimeMaterialProbeError.inactiveInstance }
         let renderer = try RuntimeMaterialDiagnostics.resolve(selector, in: root)
         let controller = manager.environmentalMaterials
