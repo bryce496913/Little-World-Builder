@@ -20,6 +20,10 @@ struct AssetManifestEntry: Codable, Identifiable, Equatable {
     let placementRole: PlacementRole
     let gridFootprint: GridFootprint
     let snapBehavior: SnapBehavior
+    /// Opt-in: an already-placed instance offers its own deck as a support for ground-snapping
+    /// props. Independent of `snapBehavior`, which only says where this asset itself is placed.
+    /// Absent means off.
+    var supportsPlacedAssets: Bool? = nil
 
     var validationErrors: [String] {
         var errors: [String] = []
@@ -30,6 +34,7 @@ struct AssetManifestEntry: Codable, Identifiable, Equatable {
         if !defaultScale.isFinite || defaultScale <= 0 { errors.append("defaultScale must be finite and positive") }
         if let rotationXDegrees, !rotationXDegrees.isFinite { errors.append("rotationXDegrees must be finite") }
         if !gridFootprint.isValid { errors.append("gridFootprint dimensions must be positive") }
+        if supportsPlacedAssets == true && placementRole != .structure { errors.append("supportsPlacedAssets requires placementRole structure") }
         return errors
     }
 }

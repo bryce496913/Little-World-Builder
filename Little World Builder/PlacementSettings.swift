@@ -24,6 +24,7 @@ struct PendingPlacementSolution {
     let isValid: Bool
     let capturedAt: Date
     var waterSupportSnapshot: WaterPlacementSnapshot? = nil
+    var deckSupportSnapshot: DeckPlacementSnapshot? = nil
     var preparedModelID: UUID? = nil
     var preparedRootTransform: Transform? = nil
 #if DEBUG

@@ -732,7 +732,8 @@
       "depth": 1
     },
     "snapBehavior": "ground",
-    "rotationXDegrees": 0.0
+    "rotationXDegrees": 0.0,
+    "supportsPlacedAssets": true
   },
   {
     "id": "fence",
