@@ -112,7 +112,7 @@ enum PlacedObjectResolver {
         var current: Entity? = hitEntity
         while let entity = current, entity !== buildRoot {
             if !entity.isEnabled || entity.components[NonSelectableComponent.self] != nil { return nil }
-            if let component = entity.components[LocalModelComponent.self] as? LocalModelComponent {
+            if let component = entity.components[LocalModelComponent.self] {
                 var ancestor = entity.parent
                 while let candidate = ancestor {
                     if candidate === buildRoot { return (entity, component) }
@@ -189,7 +189,7 @@ final class NativePlacementManager {
     static func registeredRoot(from hitEntity: Entity) -> (entity: Entity, component: LocalModelComponent)? {
         var current: Entity? = hitEntity
         while let entity = current {
-            if let component = entity.components[LocalModelComponent.self] as? LocalModelComponent {
+            if let component = entity.components[LocalModelComponent.self] {
                 return (entity, component)
             }
             current = entity.parent
@@ -207,7 +207,7 @@ final class NativePlacementManager {
 #if DEBUG
         if let support = worldManager.entity(for: candidate.instanceID) {
             let bounds = support.visualBounds(relativeTo: support.parent)
-            heightDiagnostics = PlacementHeightDiagnostics(supportingAssetID: models.first { $0.id == (support.components[LocalModelComponent.self] as? LocalModelComponent)?.catalogAssetID }?.id,
+            heightDiagnostics = PlacementHeightDiagnostics(supportingAssetID: models.first { $0.id == (support.components[LocalModelComponent.self])?.catalogAssetID }?.id,
                                                            collisionWorldPosition: candidate.position, collisionWorldNormal: candidate.normal,
                                                            supportingBoundsY: [bounds.min.y, bounds.max.y])
         }
@@ -231,7 +231,7 @@ final class NativePlacementManager {
                                                                 supportsPlacedAssets: model.supportsPlacedAssets)
                 && PlacementTargetPolicy.targetsStructureDeck(role: pendingModel?.placementRole, snap: pendingModel?.snapBehavior)
             guard land || deck || (water && PlacementTargetPolicy.targetsWater(role: pendingModel?.placementRole, snap: pendingModel?.snapBehavior)) else { return nil }
-            guard let ready = resolved.entity.components[PlacementSupportCollision.self] as? PlacementSupportCollision,
+            guard let ready = resolved.entity.components[PlacementSupportCollision.self],
                   ready.isReady else {
                 // Unready foreground land or a deck must not reveal anything behind it.
                 if land || deck { return nil }
@@ -239,18 +239,18 @@ final class NativePlacementManager {
             }
             if water {
                 // Convex selection collisions, underside, wave crests and bubbles are not waterline hits.
-                guard let prepared = resolved.entity.components[WaterPlacementSurface.self] as? WaterPlacementSurface,
+                guard let prepared = resolved.entity.components[WaterPlacementSurface.self],
                       prepared.preparationID == ready.preparationID,
-                      let surface = hit.entity.components[WaterSurfaceHitComponent.self] as? WaterSurfaceHitComponent,
+                      let surface = hit.entity.components[WaterSurfaceHitComponent.self],
                       surface.preparationID == ready.preparationID,
                       simd_dot(hit.normal, hit.position - cameraPosition) < 0 else { continue }
             }
             if deck {
                 // Railings, posts, crates, supports and the underside are not deck hits. They
                 // must not mask the deck behind them, and they never become supports themselves.
-                guard let prepared = resolved.entity.components[DeckPlacementSurface.self] as? DeckPlacementSurface,
+                guard let prepared = resolved.entity.components[DeckPlacementSurface.self],
                       prepared.preparationID == ready.preparationID,
-                      let surface = hit.entity.components[DeckSurfaceHitComponent.self] as? DeckSurfaceHitComponent,
+                      let surface = hit.entity.components[DeckSurfaceHitComponent.self],
                       surface.preparationID == ready.preparationID,
                       simd_dot(hit.normal, hit.position - cameraPosition) < 0 else { continue }
             }
@@ -456,7 +456,7 @@ enum PlacementCollisionGeometry {
         if root.components[PlacementSupportCollision.self] == nil {
             root.components.set(PlacementSupportCollision(preparationID: preparationID, isReady: false))
         }
-        guard (root.components[PlacementSupportCollision.self] as? PlacementSupportCollision)?.preparationID == preparationID,
+        guard (root.components[PlacementSupportCollision.self])?.preparationID == preparationID,
               let parent = root.parent else { return false }
         var nodes: [Entity] = []
         @MainActor func collect(_ entity: Entity) {
@@ -476,14 +476,14 @@ enum PlacementCollisionGeometry {
                 return try await prepareDeck(root, nodes: nodes, parent: parent, preparationID: preparationID)
             }
             for entity in nodes {
-                if let model = entity.components[ModelComponent.self] as? ModelComponent,
+                if let model = entity.components[ModelComponent.self],
                    model.mesh.contents.models.contains(where: { $0.parts.contains(where: { ($0.triangleIndices?.count ?? 0) >= 3 }) }) {
                     let shape = try await ShapeResource.generateStaticMesh(from: model.mesh)
                     replacements.append((entity, shape))
                 }
             }
             guard !replacements.isEmpty, root.parent === parent,
-                  (root.components[PlacementSupportCollision.self] as? PlacementSupportCollision)?.preparationID == preparationID else { return false }
+                  (root.components[PlacementSupportCollision.self])?.preparationID == preparationID else { return false }
             // Commit all native triangle shapes before allowing the root to become a target.
             for entity in nodes { entity.components.remove(CollisionComponent.self) }
             for (entity, shape) in replacements { entity.components.set(CollisionComponent(shapes: [shape])) }
@@ -499,7 +499,7 @@ enum PlacementCollisionGeometry {
     private static func rootLocalTriangles(_ root: Entity, nodes: [Entity]) -> [WaterSurfaceGeometry.Triangle] {
         var triangles: [WaterSurfaceGeometry.Triangle] = []
         for node in nodes {
-            guard let model = node.components[ModelComponent.self] as? ModelComponent else { continue }
+            guard let model = node.components[ModelComponent.self] else { continue }
             let contents = model.mesh.contents
             for instance in contents.instances {
                 guard let mesh = contents.models[instance.model] else { continue }
@@ -535,7 +535,7 @@ enum PlacementCollisionGeometry {
         let mesh = try MeshResource.generate(from: [descriptor])
         let shape = try await ShapeResource.generateStaticMesh(from: mesh)
         guard root.parent === parent,
-              (root.components[PlacementSupportCollision.self] as? PlacementSupportCollision)?.preparationID == preparationID else { return false }
+              (root.components[PlacementSupportCollision.self])?.preparationID == preparationID else { return false }
         for child in root.children where child.components[WaterSurfaceHitComponent.self] != nil { child.removeFromParent() }
         let surface = Entity()
         surface.name = "water-placement-surface"
@@ -563,7 +563,7 @@ enum PlacementCollisionGeometry {
         let mesh = try MeshResource.generate(from: [descriptor])
         let shape = try await ShapeResource.generateStaticMesh(from: mesh)
         guard root.parent === parent,
-              (root.components[PlacementSupportCollision.self] as? PlacementSupportCollision)?.preparationID == preparationID else { return false }
+              (root.components[PlacementSupportCollision.self])?.preparationID == preparationID else { return false }
         for child in root.children where child.components[DeckSurfaceHitComponent.self] != nil { child.removeFromParent() }
         let surface = Entity()
         surface.name = "deck-placement-surface"
@@ -719,7 +719,7 @@ struct WaterPlacementSnapshot {
     let supportTransform: simd_float4x4
 
     func isCurrent(_ entity: Entity) -> Bool {
-        guard let surface = entity.components[WaterPlacementSurface.self] as? WaterPlacementSurface,
+        guard let surface = entity.components[WaterPlacementSurface.self],
               surface.preparationID == preparationID else { return false }
         let current = entity.transform.matrix
         return current.columns.0 == supportTransform.columns.0 && current.columns.1 == supportTransform.columns.1
@@ -864,7 +864,7 @@ struct DeckPlacementSnapshot {
     let supportTransform: simd_float4x4
 
     func isCurrent(_ entity: Entity) -> Bool {
-        guard let surface = entity.components[DeckPlacementSurface.self] as? DeckPlacementSurface,
+        guard let surface = entity.components[DeckPlacementSurface.self],
               surface.preparationID == preparationID else { return false }
         let current = entity.transform.matrix
         return current.columns.0 == supportTransform.columns.0 && current.columns.1 == supportTransform.columns.1
