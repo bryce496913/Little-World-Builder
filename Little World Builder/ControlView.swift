@@ -120,6 +120,14 @@ struct SceneButtons: View {
             }
             .disabled(saveConfirmation.isSaving)
 
+            // Scene-level: available with no selection and in an empty scene.
+            ControlButton(title: worldManager.sceneAnimationsPaused ? "Resume All" : "Pause All",
+                          systemIconName: worldManager.sceneAnimationsPaused ? "play.fill" : "pause.fill") {
+                self.worldManager.setSceneAnimationsPaused(!worldManager.sceneAnimationsPaused)
+            }
+            .accessibilityLabel(worldManager.sceneAnimationsPaused ? "Resume all animations" : "Pause all animations")
+            .accessibilityValue(worldManager.sceneAnimationsPaused ? "All animations paused" : "Animations playing")
+
             ControlButton(title: "Clear", systemIconName: "trash", role: .destructive) {
                 self.sceneManager.clearCurrentScene()
                 self.worldManager.resetActiveWorld()

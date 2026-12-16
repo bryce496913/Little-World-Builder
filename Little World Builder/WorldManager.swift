@@ -42,6 +42,9 @@ final class WorldManager: ObservableObject {
     @Published private(set) var animationControllers: [UUID: [AnimationPlaybackController]] = [:]
     /// Instance IDs (never catalog IDs) whose animations the user paused. Never saved.
     @Published private(set) var pausedAnimationInstanceIDs: Set<UUID> = []
+    /// Scene-level pause for the current builder session. Survives Clear and Restore, resets when
+    /// the builder session begins or ends, and is never saved. Separate from per-instance pause.
+    @Published private(set) var sceneAnimationsPaused = false
 
     func activate(anchor: AnchorEntity, buildRoot: Entity) { resetActiveWorld(); self.activeAnchor = anchor; self.buildRoot = buildRoot }
     func register(_ entity: ModelEntity, model: Model, instanceID: UUID = UUID(), displayName: String? = nil, category: ModelCategory? = nil) {
@@ -180,7 +183,9 @@ final class WorldManager: ObservableObject {
 #if DEBUG
         print("Animation: \(entity.name) has \(clips.count) bundled clip(s)")
 #endif
-        let paused = pausedAnimationInstanceIDs.contains(id)
+        // Read the current scene and instance state at attach time (including late, asynchronous
+        // restores) so a paused handle never advances, not even for one frame.
+        let paused = isAnimationEffectivelyPaused(instanceID: id)
         let controllers = clips.map { entity.playAnimation($0.repeat(), transitionDuration: 0, startsPaused: paused) }
         if !controllers.isEmpty { animationControllers[id] = controllers }
         return !controllers.isEmpty
@@ -191,15 +196,40 @@ final class WorldManager: ObservableObject {
         record(for: instanceID) != nil && !(animationControllers[instanceID]?.isEmpty ?? true)
     }
 
+    /// The object's own preference, independent of the scene-level pause.
     func isAnimationPaused(instanceID: UUID) -> Bool { pausedAnimationInstanceIDs.contains(instanceID) }
 
-    /// Pauses at the current pose, or resumes from it without restarting the loop.
+    /// `effectivePaused = sceneAnimationsPaused || instanceAnimationsPaused`.
+    func isAnimationEffectivelyPaused(instanceID: UUID) -> Bool {
+        sceneAnimationsPaused || pausedAnimationInstanceIDs.contains(instanceID)
+    }
+
+    /// Changes the object's own preference. Playback pauses at the current pose, or resumes from it
+    /// without restarting, but only while the scene-level pause is off.
     @discardableResult
     func setAnimationPaused(_ paused: Bool, instanceID: UUID) -> Bool {
-        guard hasAnimations(instanceID: instanceID), let controllers = animationControllers[instanceID] else { return false }
-        for controller in controllers { if paused { controller.pause() } else { controller.resume() } }
+        guard hasAnimations(instanceID: instanceID) else { return false }
         if paused { pausedAnimationInstanceIDs.insert(instanceID) } else { pausedAnimationInstanceIDs.remove(instanceID) }
+        applyEffectivePause(to: instanceID)
         return true
+    }
+
+    /// Freezes or releases every placed instance's clips. Releasing resumes only instances that
+    /// are not individually paused. AR tracking, placement, gestures and UI are unaffected; the
+    /// RealityKit scene itself is never paused.
+    func setSceneAnimationsPaused(_ paused: Bool) {
+        sceneAnimationsPaused = paused
+        for id in animationControllers.keys { applyEffectivePause(to: id) }
+    }
+
+    /// A new builder session (and the end of one) starts with scene animations playing.
+    func resetBuilderSessionAnimationState() { setSceneAnimationsPaused(false) }
+
+    private func applyEffectivePause(to id: UUID) {
+        let paused = isAnimationEffectivelyPaused(instanceID: id)
+        for controller in animationControllers[id] ?? [] {
+            if paused { if !controller.isPaused { controller.pause() } } else if controller.isPaused { controller.resume() }
+        }
     }
 
     private func releaseAnimations(for id: UUID) {
