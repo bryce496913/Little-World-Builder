@@ -2053,4 +2053,351 @@ extension Little_World_BuilderTests {
         XCTAssertNil(coral.components[WaterPlacementSurface.self])
     }
 
+    // MARK: - Dock deck support
+
+    private func deckRectangle(y: Float, x: ClosedRange<Float>, z: ClosedRange<Float>, downward: Bool = false) -> [DeckSurfaceGeometry.Triangle] {
+        let upward = waterRectangle(y: y, x: x, z: z)
+        guard downward else { return upward }
+        return upward.map { DeckSurfaceGeometry.Triangle(a: $0.a, b: $0.c, c: $0.b) }
+    }
+
+    /// A small synthetic dock: planks with 2 cm gaps at y 0.5, a downward underside, a narrower
+    /// frame sheet, a railing top and post caps above the deck. Railing/posts set the bounds' top.
+    private func deckFixtureTriangles() -> [DeckSurfaceGeometry.Triangle] {
+        var triangles: [DeckSurfaceGeometry.Triangle] = []
+        var x: Float = 0
+        while x < 2.99 {
+            triangles += deckRectangle(y: 0.5, x: x...(x + 0.28), z: -0.5...0.5)
+            triangles += deckRectangle(y: 0.46, x: x...(x + 0.28), z: -0.5...0.5, downward: true)
+            x += 0.3
+        }
+        triangles += deckRectangle(y: 0.3, x: 0.2...2.8, z: -0.2...0.2) // Frame below the deck.
+        triangles += deckRectangle(y: 0.9, x: 0...3, z: 0.42...0.46)     // Railing top over the deck edge.
+        triangles += deckRectangle(y: 1.0, x: 0...0.06, z: 0.4...0.48)   // Post caps.
+        triangles += deckRectangle(y: 1.0, x: 2.92...2.98, z: 0.4...0.48)
+        return triangles
+    }
+
+    private func deckFixtureGeometry() throws -> DeckSurfaceGeometry {
+        try XCTUnwrap(DeckSurfaceGeometry.select(from: deckFixtureTriangles()))
+    }
+
+    func testOnlyDockOptsIntoDeckSupportAndKeepsGroundSnap() throws {
+        let entries = try manifest()
+        XCTAssertEqual(entries.filter { $0.supportsPlacedAssets == true }.map(\.id), ["dock"])
+        let dock = try XCTUnwrap(entries.first { $0.id == "dock" })
+        XCTAssertEqual(dock.snapBehavior, .ground)
+        XCTAssertEqual(dock.placementRole, .structure)
+        XCTAssertTrue(Model(entry: dock, assetURL: rootURL(for: dock)).supportsPlacedAssets)
+        for entry in entries where entry.id != "dock" {
+            XCTAssertNil(entry.supportsPlacedAssets, entry.id) // Absent keys default to off.
+            XCTAssertFalse(Model(entry: entry, assetURL: rootURL(for: entry)).supportsPlacedAssets, entry.id)
+        }
+        let chest = try XCTUnwrap(entries.first { $0.id == "chest" }), rock = try XCTUnwrap(entries.first { $0.id == "rock" })
+        for pending in entries {
+            let eligible = PlacementTargetPolicy.isSupportCapable(category: dock.category, placementRole: dock.placementRole,
+                                                                   pendingRole: pending.placementRole, pendingSnap: pending.snapBehavior,
+                                                                   supportsPlacedAssets: true)
+            XCTAssertEqual(eligible, PlacementTargetPolicy.targetsStructureDeck(role: pending.placementRole, snap: pending.snapBehavior), pending.id)
+            if pending.placementRole == .structure || pending.placementRole == .base || pending.snapBehavior != .ground {
+                XCTAssertFalse(eligible, pending.id) // No general stacking, islands or boats on the deck.
+            }
+            // Every other structure, and the Dock without the flag, stays disabled.
+            for structure in entries where structure.placementRole == .structure && structure.id != "dock" {
+                XCTAssertFalse(PlacementTargetPolicy.isSupportCapable(category: structure.category, placementRole: structure.placementRole,
+                                                                       pendingRole: pending.placementRole, pendingSnap: pending.snapBehavior,
+                                                                       supportsPlacedAssets: structure.supportsPlacedAssets ?? false), structure.id)
+            }
+            XCTAssertFalse(PlacementTargetPolicy.isSupportCapable(category: dock.category, placementRole: dock.placementRole,
+                                                                   pendingRole: pending.placementRole, pendingSnap: pending.snapBehavior))
+        }
+        XCTAssertTrue(PlacementTargetPolicy.targetsStructureDeck(role: chest.placementRole, snap: chest.snapBehavior))
+        XCTAssertTrue(PlacementTargetPolicy.targetsStructureDeck(role: rock.placementRole, snap: rock.snapBehavior))
+        XCTAssertFalse(PlacementTargetPolicy.isStructureSupport(placementRole: .decor, supportsPlacedAssets: true))
+        let misuse = AssetManifestEntry(id: "x", fileName: "x.usdz", displayName: "X", category: .decor, thumbnailFileName: "x.png",
+                                        defaultScale: 1, rotationXDegrees: 0, placementRole: .decor, gridFootprint: .init(width: 1, depth: 1),
+                                        snapBehavior: .ground, supportsPlacedAssets: true)
+        XCTAssertFalse(misuse.validationErrors.isEmpty)
+    }
+
+    func testDeckGeometryUsesPlankTopsNotRailingsUndersideGapsOrBounds() throws {
+        let deck = try deckFixtureGeometry()
+        let identity = matrix_identity_float4x4
+        XCTAssertEqual(deck.deckHeight, 0.5, accuracy: 0.00001)
+        XCTAssertEqual(try XCTUnwrap(deck.height(at: [1.5, 0], supportToBuildRoot: identity)), 0.5, accuracy: 0.00001)
+        XCTAssertEqual(try XCTUnwrap(deck.height(at: [0.29, 0], supportToBuildRoot: identity)), 0.5, accuracy: 0.00001) // Plank gap.
+        XCTAssertEqual(try XCTUnwrap(deck.height(at: [0.03, 0.44], supportToBuildRoot: identity)), 0.5, accuracy: 0.00001) // Under post/railing.
+        for outside: SIMD2<Float> in [[-0.1, 0], [3.1, 0], [1.5, 0.6], [1.5, -0.6]] {
+            XCTAssertNil(deck.height(at: outside, supportToBuildRoot: identity), "\(outside)")
+        }
+        XCTAssertNil(deck.height(at: [.nan, 0], supportToBuildRoot: identity))
+        // A Dock that has been moved and turned resolves in build-root space.
+        let edited = Transform(scale: [0.5, 0.5, 0.5], rotation: simd_quatf(angle: .pi / 2, axis: [0, 1, 0]), translation: [1, 0.2, -1])
+        let local = edited.matrix * SIMD4<Float>(1.5, 0.5, 0, 1)
+        XCTAssertEqual(try XCTUnwrap(deck.height(at: [local.x, local.z], supportToBuildRoot: edited.matrix)), 0.45, accuracy: 0.00001)
+        // Fail closed when no single sheet clearly dominates, or there is only an underside.
+        XCTAssertNil(DeckSurfaceGeometry.select(from: deckRectangle(y: 0.5, x: 0...1, z: 0...1) + deckRectangle(y: 0.8, x: 2...3, z: 0...1)))
+        XCTAssertNil(DeckSurfaceGeometry.select(from: deckRectangle(y: 0.5, x: 0...3, z: 0...1, downward: true)))
+        XCTAssertNil(DeckSurfaceGeometry.select(from: [.init(a: [.nan, 0, 0], b: [1, 0, 0], c: [0, 0, 1])]))
+        // A hole wider than a plank gap (where a fixture stands) stays a hole.
+        let holed = deckRectangle(y: 0.5, x: 0...1, z: -0.5...0.5) + deckRectangle(y: 0.5, x: 1.6...3, z: -0.5...0.5)
+        XCTAssertNil(try XCTUnwrap(DeckSurfaceGeometry.select(from: holed)).height(at: [1.3, 0], supportToBuildRoot: identity))
+    }
+
+    func testGridDeckHeightIsResolvedAtSnappedPointAndOffDeckIsInvalid() throws {
+        let deck = try deckFixtureGeometry()
+        let raw = Transform(translation: [1.43, 0.5, 0.07])
+        let free = try XCTUnwrap(deck.resolving(raw, supportToBuildRoot: matrix_identity_float4x4))
+        XCTAssertEqual(free.translation, raw.translation)
+        let grid = try XCTUnwrap(GridSnapResolver.resolve(rawLocalTransform: raw, footprint: .init(width: 1, depth: 1), snapBehavior: .ground,
+                                                          settings: .default, requestedQuarterTurns: 1))
+        let contact = try XCTUnwrap(deck.resolving(grid.transform, supportToBuildRoot: matrix_identity_float4x4))
+        XCTAssertEqual(contact.translation.x, grid.transform.translation.x)
+        XCTAssertEqual(contact.translation.z, grid.transform.translation.z)
+        XCTAssertEqual(contact.rotation.vector, grid.transform.rotation.vector)
+        XCTAssertEqual(contact.translation.y, 0.5, accuracy: 0.00001)
+        // A hit near the edge whose snapped point leaves the deck is invalid, not the floor.
+        let edge = Transform(translation: [2.97, 0.5, 0])
+        XCTAssertNotNil(deck.resolving(edge, supportToBuildRoot: matrix_identity_float4x4))
+        let outside = try XCTUnwrap(GridSnapResolver.resolve(rawLocalTransform: edge, footprint: .init(width: 3, depth: 1), snapBehavior: .ground,
+                                                             settings: .default, requestedQuarterTurns: 0))
+        XCTAssertGreaterThan(outside.transform.translation.x, 2.98) // Deck ends at x 2.98.
+        XCTAssertNil(deck.resolving(outside.transform, supportToBuildRoot: matrix_identity_float4x4))
+    }
+
+    private func registeredDock(in manager: WorldManager, root: Entity) throws -> (Model, ModelEntity, Entity, UUID) {
+        let entry = try XCTUnwrap(try manifest().first { $0.id == "dock" })
+        let model = Model(entry: entry, assetURL: rootURL(for: entry))
+        let entity = ModelEntity(mesh: .generateBox(size: [3, 1, 1])); root.addChild(entity)
+        let id = UUID(), preparation = UUID()
+        manager.register(entity, model: model, instanceID: id)
+        entity.components.set(PlacementSupportCollision(preparationID: preparation, isReady: true))
+        entity.components.set(DeckPlacementSurface(preparationID: preparation, geometry: try deckFixtureGeometry()))
+        let helper = Entity(); helper.components.set(DeckSurfaceHitComponent(preparationID: preparation)); entity.addChild(helper)
+        return (model, entity, helper, id)
+    }
+
+    func testOrderedHitsUseDeckNotRailingUndersideOrStructuresBehindLand() throws {
+        let (manager, buildRoot) = activeManager()
+        let (dockModel, dock, helper, dockID) = try registeredDock(in: manager, root: buildRoot)
+        let entries = try manifest()
+        let chest = Model(entry: try XCTUnwrap(entries.first { $0.id == "chest" }), assetURL: URL(fileURLWithPath: "unused"))
+        let boat = Model(entry: try XCTUnwrap(entries.first { $0.id == "fishing_boat" }), assetURL: URL(fileURLWithPath: "unused"))
+        let railing = ModelEntity(mesh: .generateBox(size: 0.1)); dock.addChild(railing)
+        let deckHit = PlacementSurfaceHit(entity: helper, position: [1, 0.5, 0.4], normal: [0, 1, 0], distance: 3)
+        let railTop = PlacementSurfaceHit(entity: railing, position: [1, 0.9, 0.44], normal: [0, 1, 0], distance: 1)
+        let railSide = PlacementSurfaceHit(entity: railing, position: [1, 0.7, 0.46], normal: [0, 0, 1], distance: 1)
+        func candidate(_ hits: [PlacementSurfaceHit], pending: Model? = nil, models: [Model] = [], camera: SIMD3<Float> = [1, 2, 2]) -> PlacementTargetPolicy.ObjectCandidate? {
+            NativePlacementManager.objectCandidate(from: hits, models: [dockModel] + models, pendingModel: pending ?? chest, worldManager: manager, cameraPosition: camera)
+        }
+        // Railing geometry neither supports nor masks the deck behind it.
+        let target = try XCTUnwrap(candidate([railTop, deckHit]))
+        XCTAssertEqual(target.instanceID, dockID); XCTAssertTrue(target.isDeckSurface); XCTAssertEqual(target.position.y, 0.5)
+        XCTAssertEqual(candidate([railSide, deckHit])?.position.y, 0.5)
+        XCTAssertNil(candidate([railTop])) // Railing alone: no false support, no bounds top.
+        XCTAssertNil(candidate([.init(entity: dock, position: [1, 0.46, 0], normal: [0, -1, 0], distance: 1)], camera: [1, -1, 0])) // Underside.
+        XCTAssertNil(candidate([deckHit], camera: [1, -1, 0])) // Deck seen from below.
+        let policyTarget = try XCTUnwrap(PlacementTargetPolicy.select(objectCandidate: target, planeTarget: planeTarget(),
+                                                                     pendingRole: chest.placementRole, pendingSnap: chest.snapBehavior))
+        XCTAssertTrue(policyTarget.isDeckSurface); XCTAssertEqual(policyTarget.supportingObjectID, dockID)
+        var notDeck = target; notDeck.isDeckSurface = false
+        XCTAssertEqual(PlacementTargetPolicy.select(objectCandidate: notDeck, planeTarget: planeTarget(), pendingRole: chest.placementRole,
+                                                    pendingSnap: chest.snapBehavior)?.source, .arPlane)
+        XCTAssertEqual(PlacementTargetPolicy.select(purpose: .savedWorldRoot, objectCandidate: target, planeTarget: planeTarget(),
+                                                    pendingRole: chest.placementRole, pendingSnap: chest.snapBehavior)?.source, .arPlane)
+        // A boat or another structure is not a deck prop: the Dock blocks and falls back as before.
+        XCTAssertNil(candidate([deckHit], pending: boat))
+        // Foreground land wins; a rejected land side face still blocks the deck behind it.
+        let landModel = Model(entry: try XCTUnwrap(entries.first { $0.id == "forest_island" }), assetURL: URL(fileURLWithPath: "unused"))
+        let land = ModelEntity(mesh: .generateBox(size: 1)); buildRoot.addChild(land); manager.register(land, model: landModel)
+        land.components.set(PlacementSupportCollision(preparationID: UUID(), isReady: true))
+        XCTAssertEqual(candidate([.init(entity: land, position: [0, 0.4, 0], normal: [0, 1, 0], distance: 2), deckHit], models: [landModel])?.category, .land)
+        XCTAssertNil(candidate([.init(entity: land, position: [0, 0.4, 0], normal: [1, 0, 0], distance: 2), deckHit], models: [landModel]))
+        // Land behind the Dock is still reachable past the Dock's decoration (no deck hit).
+        XCTAssertEqual(candidate([railTop, .init(entity: land, position: [0, 0.4, 0], normal: [0, 1, 0], distance: 4)], models: [landModel])?.category, .land)
+        // Another structure does not offer its top.
+        let hutModel = Model(entry: try XCTUnwrap(entries.first { $0.id == "beach_hut" }), assetURL: URL(fileURLWithPath: "unused"))
+        let hut = ModelEntity(mesh: .generateBox(size: 1)); buildRoot.addChild(hut); manager.register(hut, model: hutModel)
+        hut.components.set(PlacementSupportCollision(preparationID: UUID(), isReady: true))
+        XCTAssertNil(candidate([.init(entity: hut, position: [0, 1, 0], normal: [0, 1, 0], distance: 1), deckHit], models: [hutModel]))
+        // Temporary visuals, stale preparations, unready, disabled and detached Docks are rejected.
+        let transient = Entity(); transient.components.set(NonSelectableComponent()); dock.addChild(transient)
+        XCTAssertNil(candidate([.init(entity: transient, position: .zero, normal: [0, 1, 0], distance: 0)]))
+        dock.components.set(PlacementSupportCollision(preparationID: UUID(), isReady: true))
+        XCTAssertNil(candidate([deckHit]))
+        dock.components.set(PlacementSupportCollision(preparationID: UUID(), isReady: false))
+        XCTAssertNil(candidate([deckHit]))
+        let surface = try XCTUnwrap(dock.components[DeckPlacementSurface.self] as? DeckPlacementSurface)
+        dock.components.set(PlacementSupportCollision(preparationID: surface.preparationID, isReady: true))
+        dock.isEnabled = false
+        XCTAssertNil(candidate([deckHit]))
+        dock.isEnabled = true
+        manager.remove(entity: dock)
+        XCTAssertNil(candidate([deckHit]))
+    }
+
+    func testDeckCaptureParityOffsetsStalenessAndIndependentProps() throws {
+        let (manager, buildRoot) = activeManager()
+        let (_, dock, _, dockID) = try registeredDock(in: manager, root: buildRoot)
+        dock.position = [0.2, 0.3, -0.1] // A Dock raised above the floor.
+        let surface = try XCTUnwrap(dock.components[DeckPlacementSurface.self] as? DeckPlacementSurface)
+        let props = try manifest().filter { ["chest", "rock"].contains($0.id) }
+        XCTAssertEqual(props.count, 2)
+        var placedProps: [ModelEntity] = []
+        for entry in props {
+            let model = Model(entry: entry, assetURL: rootURL(for: entry))
+            model.modelEntity = ModelEntity(mesh: .generateBox(size: [0.2, 0.15, 0.2]))
+            let geometry = try XCTUnwrap(model.preparedPlacementGeometry())
+            for mode in [PlacementMode.free, .grid] {
+                for offset in [-1, 0, 2] {
+                    let settings = PlacementSettings(); settings.selectedModel = model; settings.setPlacementMode(mode)
+                    for _ in 0..<abs(offset) { settings.adjustPendingHeight(offset < 0 ? .lower : .raise) }
+                    let raw = Transform(translation: [1.63, 0.8, -0.03])
+                    let grid = mode == .grid
+                        ? try XCTUnwrap(GridSnapResolver.resolve(rawLocalTransform: raw, footprint: entry.gridFootprint, snapBehavior: entry.snapBehavior, settings: .default, requestedQuarterTurns: 1)).transform
+                        : raw
+                    let contact = try XCTUnwrap(surface.geometry.resolving(grid, supportToBuildRoot: dock.transform.matrix))
+                    XCTAssertEqual(contact.translation.y, 0.8, accuracy: 0.00001) // 0.5 deck + 0.3 raise, not bounds max.
+                    let guide = try XCTUnwrap(settings.transformByApplyingPendingHeight(to: contact))
+                    let registered = try XCTUnwrap(settings.transformByApplyingPendingHeight(to: try XCTUnwrap(geometry.rootTransform(for: contact))))
+                    var solution = PendingPlacementSolution(id: UUID(), selectedAssetID: entry.id, rawWorldTransform: matrix_identity_float4x4,
+                                                            rootLocalTransform: guide, targetSource: .placedObject, supportingObjectID: dockID,
+                                                            capturedSurfaceHeight: contact.translation.y, gridCoordinateX: nil, gridCoordinateZ: nil,
+                                                            isValid: true, capturedAt: Date())
+                    solution.preparedModelID = geometry.id; solution.preparedRootTransform = registered
+                    solution.deckSupportSnapshot = .init(instanceID: dockID, preparationID: surface.preparationID, supportTransform: dock.transform.matrix)
+                    settings.publish(solution)
+                    let captured = try XCTUnwrap(settings.capturePlacement(for: model)).solution
+                    XCTAssertTrue(manager.isPlacementSupportValid(source: captured.targetSource, instanceID: dockID, deckSnapshot: captured.deckSupportSnapshot))
+                    XCTAssertFalse(manager.isPlacementSupportValid(source: .arPlane, instanceID: nil, deckSnapshot: captured.deckSupportSnapshot))
+                    let placed = try XCTUnwrap(model.makePlacementEntity(resolvedTransform: try XCTUnwrap(captured.preparedRootTransform), preparationID: try XCTUnwrap(captured.preparedModelID)))
+                    buildRoot.addChild(placed); manager.register(placed, model: model)
+                    // Guide and Place share one transform; the offset is applied once, upright.
+                    XCTAssertEqual(placed.visualBounds(relativeTo: buildRoot).min.y, guide.translation.y, accuracy: 0.00001)
+                    XCTAssertEqual(guide.translation.y, 0.8 + Float(offset) * VerticalAdjustmentConfiguration.stepMeters, accuracy: 0.00001)
+                    // Upright: the resolved contact adds yaw only (catalog rotation is separate).
+                    XCTAssertEqual(contact.rotation.vector.x, 0, accuracy: 0.00001)
+                    XCTAssertEqual(contact.rotation.vector.z, 0, accuracy: 0.00001)
+                    XCTAssertTrue(placed.parent === buildRoot)
+                    // Moving the Dock after capture invalidates the capture, not the prop.
+                    let propTransform = placed.transform
+                    dock.position.y += 0.1
+                    XCTAssertFalse(manager.isPlacementSupportValid(source: captured.targetSource, instanceID: dockID, deckSnapshot: captured.deckSupportSnapshot))
+                    XCTAssertEqual(placed.transform.matrix.columns.3, propTransform.matrix.columns.3)
+                    dock.position.y -= 0.1
+                    placedProps.append(placed)
+                }
+            }
+        }
+        // Save → restore keeps each root-local transform exactly; no support data is written.
+        let world = try XCTUnwrap(ScenePersistenceHelper.makeWorld(from: manager))
+        let encoded = try JSONEncoder().encode(world)
+        let json = String(decoding: encoded, as: UTF8.self)
+        XCTAssertFalse(json.contains("supportingObjectID")); XCTAssertFalse(json.contains("preparationID")); XCTAssertFalse(json.contains("deck"))
+        let decoded = try JSONDecoder().decode(SavedWorld.self, from: encoded)
+        XCTAssertEqual(decoded.schemaVersion, 2)
+        for placed in placedProps {
+            let record = try XCTUnwrap(manager.placedAssets.values.first { $0.entity === placed })
+            let saved = try XCTUnwrap(decoded.placedAssets.first { $0.id == record.id })
+            let restoredRoot = Entity(); restoredRoot.position = [5, 1, -3]
+            let restored = ModelEntity(mesh: .generateBox(size: [0.2, 0.15, 0.2])); restoredRoot.addChild(restored)
+            XCTAssertTrue(SavedPlacedAssetRestorer.apply(saved, to: restored, under: restoredRoot))
+            XCTAssertEqual(restored.transform.matrix.columns.3, placed.transform.matrix.columns.3)
+            XCTAssertEqual(restored.orientation.vector, placed.orientation.vector)
+        }
+        // Deleting the Dock leaves every prop in place under build-root.
+        let before = placedProps.map { $0.transform.matrix.columns.3 }
+        manager.remove(entity: dock)
+        XCTAssertEqual(placedProps.map { $0.transform.matrix.columns.3 }, before)
+        XCTAssertTrue(placedProps.allSatisfy { $0.parent === buildRoot })
+    }
+
+    @MainActor
+    func testBundledDockDeckPreparesAndRemainsTargetableAfterRestore() async throws {
+        let entries = try manifest()
+        let entry = try XCTUnwrap(entries.first { $0.id == "dock" })
+        let chest = Model(entry: try XCTUnwrap(entries.first { $0.id == "chest" }), assetURL: URL(fileURLWithPath: "unused"))
+        let model = Model(entry: entry, assetURL: rootURL(for: entry))
+        let loaded = expectation(description: "Native dock import")
+        model.asyncLoadModelEntity { success, error in XCTAssertTrue(success, String(describing: error)); loaded.fulfill() }
+        await fulfillment(of: [loaded], timeout: 30)
+        let view = ARView(frame: .zero, cameraMode: .nonAR, automaticallyConfigureSession: false)
+        let anchor = AnchorEntity(world: SIMD3<Float>.zero); view.scene.addAnchor(anchor)
+        let buildRoot = Entity(); anchor.addChild(buildRoot)
+        let manager = WorldManager(); manager.activate(anchor: anchor, buildRoot: buildRoot)
+        // Raised above the floor so a wrong (bounds or floor) height cannot pass.
+        let placedDock = try XCTUnwrap(model.makePlacementEntity(using: Transform(translation: [0, 0.4, 0])))
+        buildRoot.addChild(placedDock); manager.register(placedDock, model: model)
+        let saved = SavedPlacedAsset(id: UUID(), catalogAssetID: entry.id, assetFileName: entry.fileName, displayName: entry.displayName,
+                                     category: entry.category, localTransform: CodableTransform(placedDock.transform))
+        for restore in [false, true] {
+            var dock = placedDock
+            if restore {
+                placedDock.removeFromParent()
+                dock = try XCTUnwrap(model.modelEntity?.clone(recursive: true)); buildRoot.addChild(dock)
+                XCTAssertTrue(SavedPlacedAssetRestorer.apply(saved, to: dock, under: buildRoot))
+                manager.register(dock, model: model, instanceID: saved.id)
+            }
+            dock.generateCollisionShapes(recursive: true) // Selection collisions, as configure() does.
+            let ready = await PlacementCollisionGeometry.prepareSupport(dock, deck: true)
+            XCTAssertTrue(ready)
+            let surface = try XCTUnwrap(dock.components[DeckPlacementSurface.self] as? DeckPlacementSurface)
+            // Inspected dock.usdz values (file units x 1000): bounds x -0.5...5.711, y -0.325...5.109
+            // (lamp post), z -1.45...1.341; plank tops at y 1.77. Points are mapped through the
+            // Dock's own bounds so the test does not depend on how the importer applies units.
+            let authoredLow = SIMD3<Float>(-0.5, -0.325, -1.45), authoredHigh = SIMD3<Float>(5.711, 5.109, 1.341)
+            let bounds = dock.visualBounds(relativeTo: dock)
+            func local(_ authored: SIMD3<Float>) -> SIMD3<Float> {
+                bounds.min + (authored - authoredLow) / (authoredHigh - authoredLow) * bounds.extents
+            }
+            XCTAssertEqual(surface.geometry.deckHeight, local([0, 1.77, 0]).y, accuracy: bounds.extents.y * 0.002)
+            let deckY = dock.convert(position: local([2.65, 1.77, 0]), to: buildRoot).y
+            let topY = dock.visualBounds(relativeTo: buildRoot).max.y
+            XCTAssertGreaterThan(topY - deckY, 0.05)
+            func ray(_ authored: SIMD3<Float>, up: Bool = false) -> (PlacementTargetPolicy.ObjectCandidate?, SIMD3<Float>) {
+                let p = dock.convert(position: local(authored), to: buildRoot)
+                let origin = SIMD3<Float>(p.x, up ? p.y - 1 : topY + 1, p.z)
+                let hits = view.scene.raycast(origin: origin, direction: [0, up ? 1 : -1, 0], length: 10, query: .all).map {
+                    PlacementSurfaceHit(entity: $0.entity, position: $0.position, normal: $0.normal, distance: $0.distance)
+                }
+                return (NativePlacementManager.objectCandidate(from: hits, models: [model], pendingModel: chest, worldManager: manager, cameraPosition: origin), p)
+            }
+            for authored: SIMD3<Float> in [[2.65, 0, 0], [0.33, 0, 0], [3.0, 0, -0.5]] { // Plank, plank gap, plank.
+                let (hit, _) = ray(authored)
+                let candidate = try XCTUnwrap(hit, "\(authored) restore=\(restore)")
+                XCTAssertTrue(candidate.isDeckSurface)
+                XCTAssertEqual(candidate.position.y, deckY, accuracy: 0.0005)
+            }
+            // Railing top over the deck edge: the deck below it, never the railing height.
+            let (railing, _) = ray([2.65, 0, 1.18])
+            XCTAssertEqual(try XCTUnwrap(railing).position.y, deckY, accuracy: 0.0005)
+            XCTAssertNotNil(PlacedObjectResolver.registeredRoot(from: dock.children.first { $0.components[DeckSurfaceHitComponent.self] != nil }!, buildRoot: buildRoot))
+            // Beyond the deck and from below: no Dock support.
+            XCTAssertNil(ray([7.0, 0, 0]).0)
+            XCTAssertNil(ray([2.65, 0, 0], up: true).0)
+            let off = dock.convert(position: local([7.0, 1.77, 0]), to: buildRoot)
+            XCTAssertNil(surface.geometry.height(at: [off.x, off.z], supportToBuildRoot: dock.transform.matrix))
+        }
+    }
+
+    @MainActor
+    func testDeckPreparationRunsOnlyForOptedInStructures() async throws {
+        let entries = try manifest()
+        let dock = try XCTUnwrap(entries.first { $0.id == "dock" }), hut = try XCTUnwrap(entries.first { $0.id == "beach_hut" })
+        let root = Entity()
+        let dockEntity = ModelEntity(mesh: .generateBox(size: [3, 0.2, 1])); root.addChild(dockEntity)
+        PlacementCollisionGeometry.prepare(dockEntity, category: dock.category, role: dock.placementRole, supportsPlacedAssets: true)
+        XCTAssertNotNil(dockEntity.components[PlacementSupportCollision.self])
+        for _ in 0..<1000 {
+            if (dockEntity.components[PlacementSupportCollision.self] as? PlacementSupportCollision)?.isReady == true { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertNotNil(dockEntity.components[DeckPlacementSurface.self])
+        let hutEntity = ModelEntity(mesh: .generateBox(size: 1)); root.addChild(hutEntity)
+        PlacementCollisionGeometry.prepare(hutEntity, category: hut.category, role: hut.placementRole, supportsPlacedAssets: hut.supportsPlacedAssets ?? false)
+        XCTAssertNil(hutEntity.components[PlacementSupportCollision.self])
+        let unflagged = ModelEntity(mesh: .generateBox(size: 1)); root.addChild(unflagged)
+        PlacementCollisionGeometry.prepare(unflagged, category: dock.category, role: dock.placementRole)
+        XCTAssertNil(unflagged.components[PlacementSupportCollision.self])
+    }
 }

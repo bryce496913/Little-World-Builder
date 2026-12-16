@@ -17,6 +17,7 @@ final class Model: ObservableObject, Identifiable {
     let placementRole: PlacementRole
     let gridFootprint: GridFootprint
     let snapBehavior: SnapBehavior
+    let supportsPlacedAssets: Bool
     @Published var thumbnail: UIImage
     var modelEntity: ModelEntity? {
         didSet { cachedPlacementGeometry = nil; didPrepareGeometry = false }
@@ -37,6 +38,7 @@ final class Model: ObservableObject, Identifiable {
         self.assetURL = assetURL; assetFileName = entry.fileName
         thumbnailFileName = entry.thumbnailFileName; placementRole = entry.placementRole
         gridFootprint = entry.gridFootprint; snapBehavior = entry.snapBehavior
+        supportsPlacedAssets = entry.supportsPlacedAssets ?? false
         defaultScale = entry.defaultScale
         rotationXDegrees = entry.rotationXDegrees ?? 0
         thumbnail = Self.loadThumbnail(fileName: entry.thumbnailFileName, assetID: entry.id, bundle: bundle)

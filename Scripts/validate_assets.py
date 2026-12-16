@@ -41,6 +41,9 @@ for i,e in enumerate(entries):
  if e.get('category') not in {'land','water','trees','plants','creatures','vehicles','structures','decor','misc'}: errors.append(f'{label}: invalid category')
  if e.get('placementRole') not in {'base','water','decor','tree','plant','creature','structure','vehicle','misc'}: errors.append(f'{label}: invalid placementRole')
  if e.get('snapBehavior') not in {'ground','water','floating','free'}: errors.append(f'{label}: invalid snapBehavior')
+ if 'supportsPlacedAssets' in e:
+  if not isinstance(e['supportsPlacedAssets'],bool): errors.append(f'{label}: supportsPlacedAssets must be true or false')
+  elif e['supportsPlacedAssets'] and e.get('placementRole')!='structure': errors.append(f'{label}: supportsPlacedAssets requires placementRole structure')
  scale=e.get('defaultScale');
  if not isinstance(scale,(int,float)) or isinstance(scale,bool) or not math.isfinite(scale) or scale <= 0:
   errors.append(f'{label}: defaultScale must be positive and finite')

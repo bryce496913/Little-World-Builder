@@ -14,6 +14,8 @@ struct PlacementTarget {
     let source: PlacementTargetSource
     let supportingObjectID: UUID?
     var isWaterSurface: Bool = false
+    /// The exact runtime deck surface of an opted-in structure, never its railings or bounds.
+    var isDeckSurface: Bool = false
 }
 
 enum PlacementQueryPurpose: Equatable {
@@ -34,6 +36,8 @@ enum PlacementTargetPolicy {
         let category: ModelCategory?
         let placementRole: PlacementRole?
         var isWaterSurface: Bool = false
+        var supportsPlacedAssets: Bool = false
+        var isDeckSurface: Bool = false
     }
 
     static func isWaterSupport(category: ModelCategory?, placementRole: PlacementRole?) -> Bool {
@@ -44,19 +48,38 @@ enum PlacementTargetPolicy {
         role == .vehicle && snap == .water
     }
 
+    /// A structure offers its deck only when the catalog opts it in (currently the Dock alone).
+    static func isStructureSupport(placementRole: PlacementRole?, supportsPlacedAssets: Bool) -> Bool {
+        placementRole == .structure && supportsPlacedAssets
+    }
+
+    /// Ground-snapping props may stand on a deck. Islands, water, boats, and other structures
+    /// may not: this is not general stacking.
+    static func targetsStructureDeck(role: PlacementRole?, snap: SnapBehavior?) -> Bool {
+        guard snap == .ground, let role else { return false }
+        let deckProps: [PlacementRole] = [.decor, .tree, .plant, .creature, .misc]
+        return deckProps.contains(role)
+    }
+
     static func isSupportCapable(category: ModelCategory?, placementRole: PlacementRole?,
-                                 pendingRole: PlacementRole? = nil, pendingSnap: SnapBehavior? = nil) -> Bool {
+                                 pendingRole: PlacementRole? = nil, pendingSnap: SnapBehavior? = nil,
+                                 supportsPlacedAssets: Bool = false) -> Bool {
         (category == .land && placementRole == .base)
             || (isWaterSupport(category: category, placementRole: placementRole)
                 && targetsWater(role: pendingRole, snap: pendingSnap))
+            || (isStructureSupport(placementRole: placementRole, supportsPlacedAssets: supportsPlacedAssets)
+                && targetsStructureDeck(role: pendingRole, snap: pendingSnap))
     }
 
     static func objectTarget(from candidate: ObjectCandidate?, pendingRole: PlacementRole? = nil,
                              pendingSnap: SnapBehavior? = nil) -> PlacementTarget? {
         guard let candidate,
               isSupportCapable(category: candidate.category, placementRole: candidate.placementRole,
-                               pendingRole: pendingRole, pendingSnap: pendingSnap),
+                               pendingRole: pendingRole, pendingSnap: pendingSnap,
+                               supportsPlacedAssets: candidate.supportsPlacedAssets),
               (!isWaterSupport(category: candidate.category, placementRole: candidate.placementRole) || candidate.isWaterSurface),
+              (!isStructureSupport(placementRole: candidate.placementRole, supportsPlacedAssets: candidate.supportsPlacedAssets)
+                || candidate.isDeckSurface),
               candidate.position.allFinite, candidate.normal.allFinite else { return nil }
         let length = simd_length(candidate.normal)
         guard length.isFinite, length > 0 else { return nil }
@@ -66,7 +89,8 @@ enum PlacementTargetPolicy {
                                worldTransform: candidate.worldTransform,
                                surfaceNormal: normal,
                                source: .placedObject,
-                               supportingObjectID: candidate.instanceID, isWaterSurface: candidate.isWaterSurface)
+                               supportingObjectID: candidate.instanceID, isWaterSurface: candidate.isWaterSurface,
+                               isDeckSurface: candidate.isDeckSurface)
     }
 
     static func select(purpose: PlacementQueryPurpose = .newAsset,
@@ -191,8 +215,9 @@ final class NativePlacementManager {
         return candidate
     }
 
-    /// Distance order is authoritative. Only decoration on a ready water tile is skipped for a boat;
-    /// foreground land (including a rejected side face) still blocks water behind it.
+    /// Distance order is authoritative. Only decoration on a ready water tile (for a boat) or on a
+    /// ready opted-in deck (for a ground prop) is skipped; foreground land, including a rejected
+    /// side face, still blocks water or a deck behind it.
     static func objectCandidate(from hits: [PlacementSurfaceHit], models: [Model], pendingModel: Model?,
                                 worldManager: WorldManager, cameraPosition: SIMD3<Float>) -> PlacementTargetPolicy.ObjectCandidate? {
         for hit in hits.sorted(by: { $0.distance < $1.distance }) {
@@ -202,10 +227,14 @@ final class NativePlacementManager {
                   let model = models.first(where: { $0.id == resolved.component.catalogAssetID }) else { continue }
             let water = PlacementTargetPolicy.isWaterSupport(category: model.category, placementRole: model.placementRole)
             let land = PlacementTargetPolicy.isSupportCapable(category: model.category, placementRole: model.placementRole)
-            guard land || (water && PlacementTargetPolicy.targetsWater(role: pendingModel?.placementRole, snap: pendingModel?.snapBehavior)) else { return nil }
+            let deck = PlacementTargetPolicy.isStructureSupport(placementRole: model.placementRole,
+                                                                supportsPlacedAssets: model.supportsPlacedAssets)
+                && PlacementTargetPolicy.targetsStructureDeck(role: pendingModel?.placementRole, snap: pendingModel?.snapBehavior)
+            guard land || deck || (water && PlacementTargetPolicy.targetsWater(role: pendingModel?.placementRole, snap: pendingModel?.snapBehavior)) else { return nil }
             guard let ready = resolved.entity.components[PlacementSupportCollision.self] as? PlacementSupportCollision,
                   ready.isReady else {
-                if land { return nil } // Unready foreground land must not reveal hidden water.
+                // Unready foreground land or a deck must not reveal anything behind it.
+                if land || deck { return nil }
                 continue
             }
             if water {
@@ -216,11 +245,21 @@ final class NativePlacementManager {
                       surface.preparationID == ready.preparationID,
                       simd_dot(hit.normal, hit.position - cameraPosition) < 0 else { continue }
             }
+            if deck {
+                // Railings, posts, crates, supports and the underside are not deck hits. They
+                // must not mask the deck behind them, and they never become supports themselves.
+                guard let prepared = resolved.entity.components[DeckPlacementSurface.self] as? DeckPlacementSurface,
+                      prepared.preparationID == ready.preparationID,
+                      let surface = hit.entity.components[DeckSurfaceHitComponent.self] as? DeckSurfaceHitComponent,
+                      surface.preparationID == ready.preparationID,
+                      simd_dot(hit.normal, hit.position - cameraPosition) < 0 else { continue }
+            }
             let candidate = PlacementTargetPolicy.ObjectCandidate(position: hit.position, normal: hit.normal,
                                                                   worldTransform: translatedMatrix(hit.position),
                                                                   instanceID: resolved.component.instanceID,
                                                                   category: model.category, placementRole: model.placementRole,
-                                                                  isWaterSurface: water)
+                                                                  isWaterSurface: water, supportsPlacedAssets: model.supportsPlacedAssets,
+                                                                  isDeckSurface: deck)
             // Stop at foreground geometry even if the normal or metadata makes it ineligible.
             return PlacementTargetPolicy.objectTarget(from: candidate, pendingRole: pendingModel?.placementRole,
                                                        pendingSnap: pendingModel?.snapBehavior) == nil ? nil : candidate
@@ -398,21 +437,22 @@ struct PlacementSupportCollision: Component {
 
 /// Conversion runs once at placement/restore. Accurate shapes are retained by CollisionComponent.
 enum PlacementCollisionGeometry {
-    static func prepare(_ entity: Entity, category: ModelCategory, role: PlacementRole) {
+    static func prepare(_ entity: Entity, category: ModelCategory, role: PlacementRole, supportsPlacedAssets: Bool = false) {
         entity.generateCollisionShapes(recursive: true)
         let water = PlacementTargetPolicy.isWaterSupport(category: category, placementRole: role)
-        guard water || PlacementTargetPolicy.isSupportCapable(category: category, placementRole: role) else { return }
+        let deck = PlacementTargetPolicy.isStructureSupport(placementRole: role, supportsPlacedAssets: supportsPlacedAssets)
+        guard water || deck || PlacementTargetPolicy.isSupportCapable(category: category, placementRole: role) else { return }
         let id = UUID()
         entity.components.set(PlacementSupportCollision(preparationID: id, isReady: false))
         Task { @MainActor [weak entity] in
             guard let entity else { return }
-            _ = await prepareSupport(entity, preparationID: id, water: water)
+            _ = await prepareSupport(entity, preparationID: id, water: water, deck: deck)
         }
     }
 
     @MainActor
     @discardableResult
-    static func prepareSupport(_ root: Entity, preparationID: UUID = UUID(), water: Bool = false) async -> Bool {
+    static func prepareSupport(_ root: Entity, preparationID: UUID = UUID(), water: Bool = false, deck: Bool = false) async -> Bool {
         if root.components[PlacementSupportCollision.self] == nil {
             root.components.set(PlacementSupportCollision(preparationID: preparationID, isReady: false))
         }
@@ -421,7 +461,8 @@ enum PlacementCollisionGeometry {
         var nodes: [Entity] = []
         @MainActor func collect(_ entity: Entity) {
             guard entity.isEnabled, entity.components[NonSelectableComponent.self] == nil,
-                  entity.components[WaterSurfaceHitComponent.self] == nil else { return }
+                  entity.components[WaterSurfaceHitComponent.self] == nil,
+                  entity.components[DeckSurfaceHitComponent.self] == nil else { return }
             nodes.append(entity)
             for child in entity.children { collect(child) }
         }
@@ -430,6 +471,9 @@ enum PlacementCollisionGeometry {
         do {
             if water {
                 return try await prepareWater(root, nodes: nodes, parent: parent, preparationID: preparationID)
+            }
+            if deck {
+                return try await prepareDeck(root, nodes: nodes, parent: parent, preparationID: preparationID)
             }
             for entity in nodes {
                 if let model = entity.components[ModelComponent.self] as? ModelComponent,
@@ -452,7 +496,7 @@ enum PlacementCollisionGeometry {
     }
 
     @MainActor
-    private static func prepareWater(_ root: Entity, nodes: [Entity], parent: Entity, preparationID: UUID) async throws -> Bool {
+    private static func rootLocalTriangles(_ root: Entity, nodes: [Entity]) -> [WaterSurfaceGeometry.Triangle] {
         var triangles: [WaterSurfaceGeometry.Triangle] = []
         for node in nodes {
             guard let model = node.components[ModelComponent.self] as? ModelComponent else { continue }
@@ -474,6 +518,12 @@ enum PlacementCollisionGeometry {
                 }
             }
         }
+        return triangles
+    }
+
+    @MainActor
+    private static func prepareWater(_ root: Entity, nodes: [Entity], parent: Entity, preparationID: UUID) async throws -> Bool {
+        let triangles = rootLocalTriangles(root, nodes: nodes)
         guard let geometry = WaterSurfaceGeometry.select(from: triangles) else {
             print("Placement Surface Error: no supported water sheets in \(root.name)")
             return false
@@ -493,6 +543,34 @@ enum PlacementCollisionGeometry {
         surface.components.set(CollisionComponent(shapes: [shape]))
         root.addChild(surface)
         root.components.set(WaterPlacementSurface(preparationID: preparationID, geometry: geometry))
+        root.components.set(PlacementSupportCollision(preparationID: preparationID, isReady: true))
+        return true
+    }
+
+    /// The deck helper is a separate, unrendered child built from the structure's own plank tops.
+    /// The structure's selection collisions are kept; they are never deck supports.
+    @MainActor
+    private static func prepareDeck(_ root: Entity, nodes: [Entity], parent: Entity, preparationID: UUID) async throws -> Bool {
+        guard let geometry = DeckSurfaceGeometry.select(from: rootLocalTriangles(root, nodes: nodes)) else {
+            // Fail closed: no broad collider or bounds-top substitute.
+            print("Placement Surface Error: no identifiable deck in \(root.name); deck placement stays disabled")
+            return false
+        }
+        let points = geometry.triangles.flatMap { [$0.a, $0.b, $0.c] }
+        var descriptor = MeshDescriptor(name: "deck-placement-surface")
+        descriptor.positions = MeshBuffers.Positions(points)
+        descriptor.primitives = .triangles(points.indices.map { UInt32($0) })
+        let mesh = try MeshResource.generate(from: [descriptor])
+        let shape = try await ShapeResource.generateStaticMesh(from: mesh)
+        guard root.parent === parent,
+              (root.components[PlacementSupportCollision.self] as? PlacementSupportCollision)?.preparationID == preparationID else { return false }
+        for child in root.children where child.components[DeckSurfaceHitComponent.self] != nil { child.removeFromParent() }
+        let surface = Entity()
+        surface.name = "deck-placement-surface"
+        surface.components.set(DeckSurfaceHitComponent(preparationID: preparationID))
+        surface.components.set(CollisionComponent(shapes: [shape]))
+        root.addChild(surface)
+        root.components.set(DeckPlacementSurface(preparationID: preparationID, geometry: geometry))
         root.components.set(PlacementSupportCollision(preparationID: preparationID, isReady: true))
         return true
     }
@@ -642,6 +720,151 @@ struct WaterPlacementSnapshot {
 
     func isCurrent(_ entity: Entity) -> Bool {
         guard let surface = entity.components[WaterPlacementSurface.self] as? WaterPlacementSurface,
+              surface.preparationID == preparationID else { return false }
+        let current = entity.transform.matrix
+        return current.columns.0 == supportTransform.columns.0 && current.columns.1 == supportTransform.columns.1
+            && current.columns.2 == supportTransform.columns.2 && current.columns.3 == supportTransform.columns.3
+    }
+}
+
+/// Unrendered deck helper and its geometry, rebuilt on placement/restore and never serialized.
+struct DeckSurfaceHitComponent: Component { let preparationID: UUID }
+struct DeckPlacementSurface: Component {
+    let preparationID: UUID
+    let geometry: DeckSurfaceGeometry
+}
+
+/// The walkable top of an opted-in structure, in the structure root's authored local frame.
+///
+/// The deck is the single upward-facing horizontal sheet that clearly dominates the model: at
+/// least twice the area of any other upward sheet, and at least a quarter of the model's
+/// horizontal footprint. On the Dock these are the plank tops. Railings, posts, crates and the
+/// frame lie at other heights, and undersides face down, so none is selected. Narrow plank
+/// gaps are closed on a fine raster of the sheet itself. The outer edge stays within half a
+/// raster cell of the planks, and larger holes (where fixtures stand) remain holes. If no
+/// sheet qualifies, selection fails and the structure offers no deck.
+struct DeckSurfaceGeometry {
+    typealias Triangle = WaterSurfaceGeometry.Triangle
+    /// Upward, horizontal, at `deckHeight`, covering only the (gap-closed) plank tops.
+    let triangles: [Triangle]
+    let deckHeight: Float
+
+    static let rasterCellsAlongDeck = 256
+    /// Gaps up to about 2 × this many cells (under 2% of the deck's length) are closed.
+    static let gapClosingCells = 2
+
+    static func select(from triangles: [Triangle]) -> Self? {
+        let points = triangles.flatMap { [$0.a, $0.b, $0.c] }
+        guard let first = points.first, points.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }) else { return nil }
+        var low = first, high = first
+        for point in points { low = simd_min(low, point); high = simd_max(high, point) }
+        let extent = high - low
+        let span = max(extent.x, max(extent.y, extent.z))
+        guard span.isFinite, span > 0 else { return nil }
+        let tolerance = span * 0.00001
+        var groups: [Int: (area: Float, triangles: [Triangle])] = [:]
+        for triangle in triangles {
+            let yMin = min(triangle.a.y, min(triangle.b.y, triangle.c.y))
+            let yMax = max(triangle.a.y, max(triangle.b.y, triangle.c.y))
+            // Authored winding decides facing: undersides and downward faces are excluded.
+            let area = simd_cross(triangle.b - triangle.a, triangle.c - triangle.a).y / 2
+            guard yMax - yMin <= tolerance, area > span * span * 0.000000000001,
+                  let key = Int(exactly: ((yMin - low.y) / tolerance).rounded()) else { continue }
+            var group = groups[key] ?? (0, [])
+            group.area += area; group.triangles.append(triangle); groups[key] = group
+        }
+        let ranked = groups.sorted { $0.value.area > $1.value.area }
+        guard let deck = ranked.first, deck.value.area > 0,
+              deck.value.area >= 2 * (ranked.dropFirst().first?.value.area ?? 0),
+              deck.value.area >= 0.25 * extent.x * extent.z else { return nil }
+        let sheet = deck.value.triangles
+        let height = sheet.flatMap { [$0.a.y, $0.b.y, $0.c.y] }.reduce(0, +) / Float(sheet.count * 3)
+
+        var deckLow = SIMD2<Float>(sheet[0].a.x, sheet[0].a.z), deckHigh = deckLow
+        for triangle in sheet {
+            for p in [triangle.a, triangle.b, triangle.c] {
+                deckLow = simd_min(deckLow, [p.x, p.z]); deckHigh = simd_max(deckHigh, [p.x, p.z])
+            }
+        }
+        let size = deckHigh - deckLow
+        let cell = max(size.x, size.y) / Float(rasterCellsAlongDeck)
+        guard cell.isFinite, cell > 0 else { return nil }
+        let columns = max(1, Int((size.x / cell).rounded(.up))), rows = max(1, Int((size.y / cell).rounded(.up)))
+        var covered = [Bool](repeating: false, count: columns * rows)
+        for triangle in sheet {
+            let a = SIMD2<Float>(triangle.a.x, triangle.a.z), b = SIMD2<Float>(triangle.b.x, triangle.b.z), c = SIMD2<Float>(triangle.c.x, triangle.c.z)
+            let v0 = b - a, v1 = c - a
+            let denominator = v0.x * v1.y - v0.y * v1.x
+            guard denominator != 0 else { continue }
+            let lo = simd_min(a, simd_min(b, c)) - deckLow, hi = simd_max(a, simd_max(b, c)) - deckLow
+            let x0 = max(0, Int(lo.x / cell)), x1 = min(columns - 1, Int(hi.x / cell))
+            let z0 = max(0, Int(lo.y / cell)), z1 = min(rows - 1, Int(hi.y / cell))
+            guard x0 <= x1, z0 <= z1 else { continue }
+            for row in z0...z1 {
+                for column in x0...x1 {
+                    let delta = deckLow + SIMD2(Float(column) + 0.5, Float(row) + 0.5) * cell - a
+                    let u = (delta.x * v1.y - delta.y * v1.x) / denominator
+                    let v = (v0.x * delta.y - v0.y * delta.x) / denominator
+                    if u >= -0.00001, v >= -0.00001, u + v <= 1.00001 { covered[row * columns + column] = true }
+                }
+            }
+        }
+        // Morphological closing (dilate, then erode) fills plank gaps but not fixture holes.
+        func morph(_ input: [Bool], dilate: Bool) -> [Bool] {
+            let k = gapClosingCells
+            var output = input
+            for row in 0..<rows {
+                for column in 0..<columns {
+                    var any = false, all = true
+                    for dz in -k...k {
+                        for dx in -k...k {
+                            let r = row + dz, c = column + dx
+                            let value = r >= 0 && r < rows && c >= 0 && c < columns && input[r * columns + c]
+                            any = any || value; all = all && value
+                        }
+                    }
+                    output[row * columns + column] = dilate ? any : (input[row * columns + column] || all)
+                }
+            }
+            return output
+        }
+        let closed = morph(morph(covered, dilate: true), dilate: false)
+        var result: [Triangle] = []
+        for row in 0..<rows {
+            var column = 0
+            while column < columns {
+                guard closed[row * columns + column] else { column += 1; continue }
+                let start = column
+                while column < columns, closed[row * columns + column] { column += 1 }
+                let x0 = deckLow.x + Float(start) * cell, x1 = deckLow.x + Float(column) * cell
+                let z0 = deckLow.y + Float(row) * cell, z1 = deckLow.y + Float(row + 1) * cell
+                let a = SIMD3<Float>(x0, height, z0), b = SIMD3<Float>(x0, height, z1)
+                let c = SIMD3<Float>(x1, height, z0), d = SIMD3<Float>(x1, height, z1)
+                result += [Triangle(a: a, b: b, c: c), Triangle(a: c, b: b, c: d)]
+            }
+        }
+        guard !result.isEmpty else { return nil }
+        return Self(triangles: result, deckHeight: height)
+    }
+
+    /// Deck height at a build-root-local X/Z (the final snapped point in Grid), or nil off the deck.
+    func height(at point: SIMD2<Float>, supportToBuildRoot matrix: simd_float4x4) -> Float? {
+        WaterSurfaceGeometry(triangles: triangles).height(at: point, supportToBuildRoot: matrix)
+    }
+
+    func resolving(_ contact: Transform, supportToBuildRoot matrix: simd_float4x4) -> Transform? {
+        WaterSurfaceGeometry(triangles: triangles).resolving(contact, supportToBuildRoot: matrix)
+    }
+}
+
+/// A short-lived guide capture of the supporting Dock, never a parent or persistent relation.
+struct DeckPlacementSnapshot {
+    let instanceID: UUID
+    let preparationID: UUID
+    let supportTransform: simd_float4x4
+
+    func isCurrent(_ entity: Entity) -> Bool {
+        guard let surface = entity.components[DeckPlacementSurface.self] as? DeckPlacementSurface,
               surface.preparationID == preparationID else { return false }
         let current = entity.transform.matrix
         return current.columns.0 == supportTransform.columns.0 && current.columns.1 == supportTransform.columns.1
