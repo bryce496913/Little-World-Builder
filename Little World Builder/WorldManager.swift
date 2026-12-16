@@ -28,6 +28,10 @@ enum BuilderInteractionState: Equatable {
 }
 
 final class WorldManager: ObservableObject {
+    let environmentalMaterials: EnvironmentalMaterialController
+    init(environmentalMaterials: EnvironmentalMaterialController = EnvironmentalMaterialController()) {
+        self.environmentalMaterials = environmentalMaterials
+    }
     @Published private(set) var pendingWorldForPlacement: SavedWorld?
     private(set) var activeAnchor: AnchorEntity?
     private(set) var buildRoot: Entity?
@@ -50,6 +54,9 @@ final class WorldManager: ObservableObject {
     func register(_ entity: ModelEntity, model: Model, instanceID: UUID = UUID(), displayName: String? = nil, category: ModelCategory? = nil) {
         placedAssets[instanceID] = PlacedAssetRecord(id: instanceID, catalogAssetID: model.id, assetFileName: model.assetFileName, displayName: displayName ?? model.name, category: category ?? model.category, entity: entity)
         entity.components.set(LocalModelComponent(instanceID: instanceID, catalogAssetID: model.id, assetFileName: model.assetFileName))
+        if let buildRoot, entity.parent === buildRoot {
+            environmentalMaterials.register(entity, instanceID: instanceID, assetID: model.id, url: model.assetURL)
+        }
     }
     func record(for instanceID: UUID) -> PlacedAssetRecord? {
         guard let record = placedAssets[instanceID], record.entity?.parent != nil else { return nil }
@@ -146,6 +153,7 @@ final class WorldManager: ObservableObject {
     func removeSelected() -> Bool {
         guard let id = interactionState.selection?.instanceID else { return false }
         let entity = placedAssets.removeValue(forKey: id)?.entity
+        environmentalMaterials.remove(id)
         releaseAnimations(for: id)
         entity?.removeFromParent()
         interactionState = .browse
@@ -156,12 +164,14 @@ final class WorldManager: ObservableObject {
     func remove(entity: Entity) {
         if let item = placedAssets.first(where: { $0.value.entity === entity }) {
             placedAssets.removeValue(forKey: item.key)
+            environmentalMaterials.remove(item.key)
             releaseAnimations(for: item.key)
             if interactionState.selection?.instanceID == item.key { interactionState = .browse; endHeightSession() }
         }
         entity.removeFromParent()
     }
     func resetActiveWorld() {
+        environmentalMaterials.removeAll()
         pendingWorldRestoreID = nil; activeAnchor?.removeFromParent(); activeAnchor=nil; buildRoot=nil; placedAssets.removeAll()
         for id in Array(animationControllers.keys) { releaseAnimations(for: id) }
         pausedAnimationInstanceIDs.removeAll()

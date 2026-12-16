@@ -1,95 +1,199 @@
-# Pass 072B — runtime material investigation harness
+# Production environmental emission — Pass 072B.3
 
-## Scope and gate
+## Revision and device evidence
 
-Baseline `main`: **`382f876`**, including Pass 072A's shipped-asset audit (PR #73), scene lighting/day-night (PR #72), and the async `ModelEntity(contentsOf:)` loader (PR #70). Branch: `codex/runtime-material-pilot`. Existing unrelated work on `codex/world-save-confirmation` remains untouched.
+Reviewed baseline: `main` at **`21d292e`** (PR #74 merged). Branch: `codex/production-environmental-emission`. The existing ModelEntity loader, placement/collision path, SceneLightingController, animation owner and schema-v2 persistence remain in use. The original dirty `codex/world-save-confirmation` checkout is preserved.
 
-**RealityKit/Xcode/iPhone are unavailable on this Linux host.** Section 11 of the Pass 072B request explicitly permits a runtime diagnostic/test harness under this constraint and forbids speculative production overrides. This PR follows that fallback. It does not claim completed runtime addressability verification or a shipped environmental-emission implementation.
+**Bryce reported all 30 Pass 072B.2 physical-iPhone checks passed on December 16, 2026:** Small Cottage 6/6, Campfire 9/9, Lighthouse 7/7, persistence/regression 8/8. Independent material control, two-copy isolation, animation/pause compatibility, original-material restoration and saved-world restoration were confirmed. The exact iPhone model, iOS version, tested commit and console logs were **not supplied**. These reported results establish the following selector contract; they do not establish acceptance of the new automatic production implementation.
 
-The existing `SceneLightingController` remains the sole production lighting owner, with unchanged profiles, local clock, mode control and lifecycle. No second lighting/material timer or production material registry was introduced. No source selectors were guessed, no bindings were promoted from S2 to S1, and `Docs/AssetPartsAudit.md` is unchanged. No alternate loader is used.
+| Stable ID | Semantic role | Verified runtime selector | USD audit mapping | Status |
+| --- | --- | --- | --- | --- |
+| `small_cottage` | Window group (three panels together) | Root, zero-based material **4**, PhysicallyBasedMaterial | `/Asset/Mesh_5` → `/Asset/Looks/M5` | S1 |
+| `campfire` | Flame | Root, material **4**, PhysicallyBasedMaterial | `/Asset/FireRig/Part5` → M5 | S1 |
+| `campfire` | Inner fire | Root, material **5**, PhysicallyBasedMaterial | `/Asset/FireRig/Part6` → M6 | S1 |
+| `campfire` | Sparks | Root, material **6**, PhysicallyBasedMaterial | `/Asset/FireRig/Part7` → M7 | S1 |
+| `lighthouse` | Searchlight beam | Root, material **6**, PhysicallyBasedMaterial | `/Asset/SearchRig/SearchBeam` → SearchBeamMaterial | S1 |
 
-## Current selector evidence
+**Root means the registered placed/restored ModelEntity**, not an entity whose literal name must be `Root`, and not a USD prim path. Only these five regions are promoted in `AssetPartsAudit.md`. The Lighthouse M3 lantern/lower-window region is excluded. Individual Cottage windows and other assets remain outside the contract.
 
-All entries remain **S2 — separated in USDZ; runtime unverified**, not known flattened. The exact shipped findings from 072A are hypotheses for the visual check, not programmed runtime selectors:
+## Central configuration and package gate
 
-| Asset | Original USD target(s) | Verified RealityKit entity path / material index | Current result |
-| --- | --- | --- | --- |
-| `lighthouse` | `/Asset/SearchRig/SearchBeam` → `/Asset/Looks/SearchBeamMaterial` | **None yet** | Standalone authored emissive/transparent beam; preserve the 300-second search clip and root/searchBeam scaling/rotation. Never use M3 as a lantern-only selector. |
-| `campfire` | `/Asset/FireRig/Part5` → M5; Part6 → M6; Part7 → M7 | **None yet** | Flame body, low inner detail and sparks are USD candidates; preserve the six-second flicker and all original skinning. |
-| `small_cottage` | `/Asset/Mesh_5` → `/Asset/Looks/M5` | **None yet** | Three window panels share one distinct USD binding; whole window-group isolation is the intended test. |
+`EnvironmentalMaterialConfiguration.registry`, in the existing compiled `CustomARView.swift` alongside scene lighting, is the typed allowlist. Each entry has catalog ID, root selector, zero-based index, required PhysicallyBasedMaterial type, expected root material-array count, package SHA-256, semantic role, colour, response policy and maximum intensity. No manifest/schema/resource wiring changes are needed.
 
-A merged scene-lighting toggle that visibly affects objects does not establish any of these per-part selectors. Numeric material suffixes are never converted to RealityKit indices. A flattened entity hierarchy may still preserve separate material slots; log and test those before considering loader or asset changes.
+| Asset | Required root material count | SHA-256 pinned to current shipped USDZ |
+| --- | ---: | --- |
+| `small_cottage` | 5 | `272320ad0046d410bde6d1b60ef39412360a5988a6a7fa03f889097be532f63d` |
+| `campfire` | 12 | `4fe2d54e9529d5e3aa32364e72e1c3b4be31b3b5a1ef66234f41354686926641` |
+| `lighthouse` | 7 | `fa0f87260659d1992bce982d4c1f616524797df725f4152a81e1c60a5bc8df11` |
 
-## Debug-only diagnostics
+These package identities were measured from the reviewed repository, not supplied as the identity of Bryce's tested binary. They conservatively pin the selector configuration to the currently shipped exports. Validation checks exact filename/package hash, root ModelComponent, material count, index ranges and supported types before capturing any slot. A failed contract leaves the asset unmodified and records a per-instance rejection reason; it never searches another entity/index as a fallback. All three Campfire targets must validate before that instance is controlled. Runtime type/count drift stops further control; restoration does not overwrite an array whose layout is no longer safe.
 
-`RuntimeMaterialDiagnostics` lives in the already compiled `CustomARView.swift`, under `#if DEBUG`. The three pilot IDs are the only allowlisted assets. One-shot log hooks occur at:
+Hashes are checked once per asset URL/file-size/modification-date identity and cached in a dictionary with at most one entry for each of the three allowlisted catalog IDs. The cache stores only metadata/results, not models/materials. A new binary revision must be reviewed and its selectors revalidated before updating the hash. A future RealityKit importer could reorder indistinguishable material slots while retaining their count/types; package pinning does not prove compatibility with every future importer. Re-run the shipped-model tests and visual selector check after importer/SDK changes rather than guessing new indices.
 
-- `Model.asyncLoadModelEntity` receive-value: **loaded-template**, through the actual async initializer.
-- `ARViewContainer.place` after registration/playback attachment: **placed-clone**, after existing preparation/confirmation.
-- Restore's successful final commit after registration/playback: **restored-instance**.
-- An explicit inspector opening: **debug-inspector**.
+## One authoritative lighting state and one material owner
 
-Logs include every imported node's name, root-relative name path, child-index path, ModelComponent presence, mesh resource description (bounded to 160 characters), parts-per-model counts, material indices/types and discoverable animation counts per node. They do not run in the AR frame callback and do not enumerate catalog assets beyond these three. All functions are read-only until the user explicitly chooses a preview slot.
+`SceneLightingController` remains authoritative for Default/Auto/Manual and its existing local-clock timer/foreground/time-zone notifications. `SceneLightingProfile.emission` carries shared `EnvironmentalEmissionLevels`, interpolated with the same fraction/keyframes as light colour/intensity/environment exponent. No second clock or time-of-day calculation exists.
 
-Animation counts identify where resources are discoverable; they do not prove playback. The harness neither changes an animation handle nor writes a joint transform. Retain the logged root-relative name arrays/index paths and screenshot/video alongside the tested commit to establish a future selector mapping.
+`WorldManager.environmentalMaterials` is the lifetime/binding service, **not another lighting controller**. It receives only resolved emission levels from the existing lighting owner. It has no timer, clock, light source, shader effect or preferences. `ARViewContainer.makeUIView` binds the service to the lighting owner during session setup. Debug and Release both run production emission; only the explicit inspector/magenta override remains Debug-only. Debug Warm Test restores authored emission while preserving its original scene-light experiment.
 
-## Reversible per-instance experiment
+The per-instance record is keyed by placed-instance UUID **and actual root identity**, with weak root/parent/renderer references. Each controlled slot stores its genuine authored PBR value, index/count, configuration and last applied appearance. There is one authored cache shared with the Debug inspector. Cached Model entities are never registered into this service; entry points require the registered LocalModelComponent identity and WorldManager's direct build-root relationship. No template, material on another instance, mesh, joint, collision shape or object transform is modified.
 
-A Debug build shows **Inspect Materials (Debug)** in Edit for a selected lighthouse, campfire or cottage. Its sheet enumerates actual ModelComponent material arrays on that placed/restored instance. Each row displays the observed entity path, child indices, material index and runtime type. It does not label an unverified row as 'beam', 'flame' or 'window'.
+## Initial artistic response
 
-Choose a supported row to apply **magenta emission, intensity 2** to that slot. This is a diagnostic marker, not an environmental profile or desired production appearance. The operator must observe which visible part changes. Unsupported materials remain inspection-only. A whole-asset change is a failed isolation result, not permission to call that slot verified.
+Normalized strengths are provisional visual controls:
 
-Resolution uses the observed root-relative name path and material index/type. Missing entities/slots, duplicate paths and type changes fail closed. Child indices distinguish rows in the report, but are not silently used to bypass name ambiguity or promoted as stable selectors. If imported nodes have duplicate/empty names, the experiment may refuse them; record that limitation before considering a more stable mesh/resource mapping in a separate, evidenced follow-up.
+| Profile | Windows | Flame | Inner fire | Sparks | Searchlight |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Morning | 0.15 | 0.45 | 0.55 | 0.35 | 0.15 |
+| Day | 0 | 0.30 | 0.40 | 0.20 | 0 |
+| Evening | 0.65 | 0.80 | 0.90 | 0.65 | 0.65 |
+| Night | 1 | 1 | 1 | 1 | 1 |
 
-`RuntimeMaterialProbe` accepts only registered direct build-root pilot instances. It cannot modify the cached source. For a supported `PhysicallyBasedMaterial`, it copies the original value and changes only `emissiveColor` and `emissiveIntensity` on the selected instance slot. Base color/textures, opacity/blending, roughness, metallic and all other original fields are retained. Other slots and other copies are not edited. It never substitutes a generic unlit/glowing material. SimpleMaterial, UnlitMaterial, shader graphs and any unsupported runtime type are rejected rather than converted.
+| Role | RGB emission | Maximum | Baseline relationship in a non-Default profile |
+| --- | --- | ---: | --- |
+| Windows | (1, 0.82, 0.55), warm residential gold | 1.8 | Positive strength replaces emission intensity with `maximum × strength`; zero strength returns the entire original material. Day is exactly authored. |
+| Flame | (1, 0.30, 0.06), warm orange | 2.0 | `maximum × strength`; Day = 0.60, so the fire remains active. |
+| Inner fire | (1, 0.78, 0.24), golden yellow | 2.8 | `maximum × strength`; Day = 1.12. |
+| Sparks | (1, 0.58, 0.14), warm amber | 1.4 | `maximum × strength`; Day = 0.28. |
+| Searchlight | **Authored colour unchanged** | 1.5 additional | `original.emissiveIntensity + maximum × strength`; Day = authored intensity, Night adds 1.5 exactly once. |
 
-**Restore authored material**, Done and sheet dismissal restore the original PBR value. Selecting another slot first resets the previous experiment. The temporary owner keeps weak root/renderer references and only one baseline material plus selector/count. Edit's WorldManager change observation checks registration on the next main-actor turn; deletion/Clear/replacement prunes the old binding. Restored instances with reused UUIDs but different entity identities do not inherit the old preview. Leaving the sheet/builder clears its observations and state. No per-object timer, whole-model clone, reload, mesh generation or collision preparation is triggered by a preview.
+Default restores every original PBR value exactly, including the beam's authored emission and transparency. No accumulation occurs: each update starts from the authored value, never from the last rendered result. Replacement and additive policies are explicit, not mixed. Finite positive strengths are clamped to 1; zero/invalid strengths preserve authored appearance. Current fire/window exports have no authored emissive textures, and the Lighthouse preserves its authored emissive-colour field rather than recreating it.
 
-This scope deliberately does not cache environment bindings for every instance or auto-apply an unverified slot at placement/restore. Production appearance remains authored under the existing scene lighting, including the lighthouse's original emission.
+Only `emissiveColor` (for fixed-colour roles) and `emissiveIntensity` change. All other properties are retained by copying the original PhysicallyBasedMaterial: textures, base colour, metallic, roughness, blending/opacity, normal/AO maps, face culling and other fields. Searchlight opacity/blending and skeletal scale/visibility are untouched. Reduced daytime emission is not full beam hiding and does not alter opacity or joints.
 
-## Environmental emission policy — deferred, not enabled
+These maxima have not been calibrated on a device in this pass. They are conservative starting choices, not measured luminance. No PointLight/SpotLight, bloom, neighboring-object illumination or new shadow effect is added.
 
-After Apple runtime/visual isolation succeeds, capture exact load/placed/restored selectors and material types here before introducing a production cache. Then extend **the existing** SceneLightingController/shared profile interpolation with an emission parameter, using its existing once-per-minute/clock-event refresh. Do not introduce another timer. The requested artistic window/beam strengths (Morning 0.15, Day 0, Evening 0.65, Night 1) are provisional, **not applied by this PR**. Default must restore authored baseline emission; the campfire must retain daytime activity through a separately specified baseline-plus-boost rule.
+## Placement, restore, editing and cleanup
 
-The implementation gate also defers real profile-to-material integration tests: automatic inherited emission on new/restored objects, multi-region campfire and cottage emission, and mode-driven updates of eligible registered instances are **not implemented or verified** here. Existing scene lighting Default/Auto/Manual behavior remains unchanged. No setting/handle/material/intensity is added to schema-v2 worlds or preferences.
+1. Existing preparation/confirmation attaches a clone beneath the active build-root.
+2. Existing `WorldManager.register` records its instance identity, then validates/captures environmental slots and applies the **current** emission profile synchronously.
+3. Existing animation startup follows with unchanged effective individual/global pause rules.
 
-## Tests and results
+The same register method runs after the saved transform has been restored and after the restore request's existing staleness/AR-view checks. A newly placed or restored Night Cottage therefore receives Night immediately without a mode toggle. Save files still contain identities and authoritative local transforms only; they contain no material handles, intensities, extra lights or playback state.
 
-Five new Debug XCTest cases are in `Little World BuilderTests/Little_World_BuilderTests.swift`:
+Delete (`removeSelected` and `remove(entity:)`), Clear and world activation/replacement restore surviving entities and remove old bindings. Clear preserves the active emission levels, matching the existing session lighting mode. Reused UUIDs with new entities first release the old record and capture the new clone's authored baseline. Repeated registration of the same live entity does not recapture an already-modified value. A detached/reparented/expired root is dropped on the next profile update; normal lifecycle removal is immediate.
 
-1. Observed selector resolves, while missing entity/material, ambiguous names and changed material types fail; unsupported types are explicitly flagged.
-2. Value-copy emission changes only one instance, leaving a second clone and cached source unchanged; original intensity/roughness restore; transforms and encoded placed-asset save records remain equal; unsupported preview throws.
-3. Deletion/Clear/replacement removes preview state and restores the old entity when still alive. Inactive IDs cannot receive a preview.
-4. A paused test animation keeps the same handle/time while explicit slot preview/reset and existing Default/Auto/Manual mode changes occur. This checks probe independence, not a new production emission policy.
-5. All three **actual shipped USDZs** load through Model's production default loader, prepare/clone through `makePlacementEntity`, register, snapshot and restore through the existing clone/restorer path. Each phase logs actual slots. This test requires material-array observability but does not guess the intended part, assert a particular USD path survives, or automatically preview a semantic target. Full AR collision preparation/anchor placement still needs the actual app/device log hooks.
+Session teardown removes/restores all bindings, clears levels and disables registration. Late asynchronous callbacks cannot create new material records for an ended session. A new builder session re-enables registration with Default and no material state. The generic AR-view lifetime issue in the performance plan is not rewritten here.
 
-These tests were **authored but not run** here. Synthetic fixture tests are explicitly distinguished from the shipped-model test, which is also pending. A passing hierarchy-only test would still not establish visually isolated beam/flame/window control.
+Lighting updates do not call play/pause/resume or change controller identity/time. A paused fire or beam still changes emission. Rotate, scale, height, Undo/Reset, placement/contact support and grid operations are untouched; their material binding is attached to the same registered root identity.
 
-Host checks actually performed:
+## Coordinated Debug override precedence
 
-- `python3 Scripts/validate_assets.py`: **passed**, 68 entries / 68 USDZs, referenced PNGs decode, no live unresolved LFS pointers.
-- `git diff --check`: **passed**.
-- Static conditional-source comparison: the four changed app Swift files have identical non-Debug content to the baseline (ignoring blank lines/indentation). This is not a Release compilation result.
-- Full XCTest command attempted: `xcodebuild test -project "Little World Builder.xcodeproj" -scheme "Little World Builder" -destination "generic/platform=iOS Simulator"`; could not start (`xcodebuild: command not found`, exit 127). On a Mac, select a concrete available Simulator UUID for tests.
-- Debug and Release generic iOS build commands attempted; unavailable for the same reason. No successful build, XCTest, Simulator or new physical-iPhone result is claimed.
-- Only conditional Debug diagnostics/inspector/test hooks and this document changed. No USDZ/PNG/Blender/catalog/Xcode-resource/collision/placement-policy/save-format changes.
+Inspect Materials remains available. For a controlled slot it obtains the original baseline from the production owner, **not** the currently environment-modified value. The same owner also holds the single temporary baseline for an explicitly selected non-controlled Debug slot, removing it on preview dismissal.
 
-## Physical-iPhone diagnostic handoff
+- Production determines normal appearance.
+- A magenta preview temporarily wins for that selected slot. Other eligible slots/instances still follow the profile.
+- Morning/Day/Evening/Night/Auto updates change the underlying levels without replacing the active preview.
+- Closing, resetting or changing preview restores the appearance for the **current** environment profile.
+- **Default explicitly cancels previews** and restores genuine authored materials. The inspector observes the existing lighting configuration and clears its expired preview token.
+- Delete/Clear/replacement/session end invalidates the preview and releases its baseline. A stale token cannot restore into a new entity with a reused UUID.
 
-Build Debug on a Mac with Xcode 16+ / iOS 18+ support and run the full unit suite using an available Simulator destination first. Build Release too, confirming the diagnostics and inspector are absent. Install Debug on iPhone; record **model, iOS version, exact commit** and preserve logs/screenshots.
+No second authored cache remains in RuntimeMaterialProbe. Debug diagnostics, inspector and magenta path are excluded from Release. There is no production selection-specific effect.
 
-1. Place two copies each of Lighthouse, Campfire and Small Cottage with the normal app flow. Collect loaded-template and placed-clone logs. Select one copy and open Inspect Materials.
-2. Choose one observed slot at a time. Find the isolated lighthouse beam while verifying walls/windows/roof/housing and the second lighthouse remain authored. Confirm the beam still cycles, scales, disappears/reappears and stays transparent without any joint/timing change. Reject whole-model or shared-window M3 results.
-3. Repeat to identify Campfire flame/inner detail/sparks and Cottage window group, checking logs/stones/pot and walls/roof respectively. Close the sheet or restore between slots. Check the second copy each time; re-place a third copy to verify the cached template was untouched.
-4. Pause an individual animated pilot, preview/reset a slot, and verify the same held pose/handle; repeat with Pause All. Profile changes must still work through the existing lighting menu, but **no profile-driven emission is expected in this gated build**. The magenta experiment is manual and temporary.
-5. Exercise rotate/scale/height/Undo/Reset, then close the probe to restore materials. Save, Clear and Restore elsewhere; compare root-local transforms/IDs and collect restored-instance logs. Reopen the inspector and repeat isolation; do not reuse a presumed pre-restore path/index without evidence.
-6. Delete/Clear an inspected instance and leave/re-enter the builder. No preview, baseline cache or stale binding may remain; authored Default appearance returns. Test failure/ambiguity with the unit fixtures, not by changing real USDZs or saved worlds.
-7. Record successful or failed per-part selector mappings and material types in this document and update S2 to S1 **only** with load + placed + restored visual/instance-isolation evidence. If missing, distinguish hierarchy flattening from material-slot flattening. Only then authorize the full profile-emission pilot and its separate 19-step acceptance run from the request.
+## Cost and limitations
 
-## Remaining owners and decision
+Bindings resolve at registration, not per AR frame. Profile events iterate only cached eligible records. Slot updates are batched per renderer, preserving its mesh resource; unchanged effective appearance skips material assignment. No model load, clone, bounds measurement, hierarchy traversal, collision generation or geometry creation happens on profile changes. There is no timer per object. Registry size is proportional to live supported instances (1/3/1 production slots); Debug can temporarily add one explicit diagnostic slot. Package metadata cache is bounded by three asset IDs.
 
-**Codex:** run the actual loader/clone/restore diagnostics, establish semantic selector/material-type mappings, investigate any import loss, and implement the gated environmental policy only after evidence. Preserve the existing lighting owner, clock, playback ownership and schema-v2 transforms.
+This is an architectural cost bound, **not a measured frame-rate or memory improvement**. The performance baseline remains a measurement plan. First-use package hashing adds a small synchronous file read; no iPhone latency measurement was performed. Profile maxima and transparent-water/beam appearance still need visual calibration. No other asset's S2 selector has been promoted or enabled.
 
-**Claude:** no new asset separation request from this pass. Existing 072A conditional lantern-only/window splits remain recommendations only; do not remodel to solve an unobserved loader problem. Both tracked Blender pilot sources remain unrelated/unmatched source candidates, not proof of editable source for these three pilots.
+## Automated coverage and results
 
-**Decision: device/runtime verification pending.** The runtime harness is prepared; verified selectors remain zero and production material emission remains disabled.
+Existing placement, animation, persistence, scene lighting and Pass 072B probe tests are retained. The old probe fixture now explicitly starts the material session, matching its new lifecycle gate. Nine new production-focused test methods cover these overlapping behaviors:
+
+- exact five IDs/indices/root/type/revision contracts and shared level table;
+- all four profile formulas, Campfire Day activity, authored Default, source/two-copy isolation, non-emissive properties and beam-style blending/opacity preservation;
+- repeated changes without accumulated brightness, stable registry size and skipped unchanged assignments;
+- package mismatch, missing root/slot layout, wrong count/type and unsupported asset rejection;
+- injected clock interpolation, midnight continuity, Manual holding, returning to current-time Auto and existing session reset;
+- selection/edit transforms, identical encoded schema-v2 placed records, restore/new entity UUID reuse, deletion/Clear cleanup;
+- paused handles/times, Pause All and newly attached paused objects inheriting emission;
+- shared Debug baseline, preview precedence, profile change while previewing, Default cancellation and restoration;
+- actual three shipped packages through production loader, placement clone, registration and saved-transform restore, checking revision/type/layout and authored reset;
+- late-registration rejection after session teardown.
+
+**Host checks:** asset validator passed (68 manifest entries / 68 USDZs, PNG decode, no live LFS pointers); all **136** manifest USDZ/PNG SHA-256 values match baseline `21d292e` (including LFS object identity where relevant); `git diff --check` passed. Static checks also confirmed that audit-row promotions are limited to the three pilot assets, the five configured hashes match their packages, only the existing clock publisher remains, and Release conditional content excludes the Debug probe/magenta path. These are source checks, not Apple compilation.
+
+**Apple checks could not execute:** focused XCTest, full XCTest, Debug/Release Simulator builds, generic iOS Debug/Release builds. Every attempted command was unavailable because `xcodebuild` is missing on this Linux host (exit 127). No new tests, compilation, Simulator run or new physical-iPhone production-emission checks are claimed passed. No new binaries or project wiring changed.
+
+On a Mac with Xcode 16+ / iOS 18+ support, choose a concrete Simulator UUID for test destinations, run the full `Little_World_BuilderTests` suite and the four build variants above, then sign/install for the following device acceptance. If the pinned root layout fails under that SDK, leave the original appearance and investigate; do not change selectors to a nearby slot.
+
+## Pending production physical-iPhone acceptance (55 checks)
+
+Record iPhone model, iOS version, tested commit, ambient lighting, observed visual defects and any measured performance issue. **The previous 30 passed checks do not mark these 55 as passed.**
+
+### Small Cottage
+
+1. Place two Small Cottages.
+2. Default: confirm original appearance.
+3. Select Manual Day.
+4. Confirm original daytime window appearance.
+5. Morning: confirm subtle warmth.
+6. Evening: confirm increased illumination.
+7. Night: confirm warm gold windows.
+8. Confirm only the three window panels illuminate.
+9. Confirm walls/roof/other materials remain unchanged.
+10. Place a third Cottage during Night.
+11. Confirm it receives Night emission immediately.
+
+### Campfire
+
+12. Place two Campfires.
+13. Confirm flame, inner fire and existing sparks behavior/animation.
+14. Switch Day/Evening/Night.
+15. Confirm active-looking Day fire.
+16. Confirm stronger Night emission.
+17. Confirm logs/stones/pot do not glow.
+18. Pause one Campfire.
+19. Change profile.
+20. Confirm emission updates without animation resuming.
+
+### Lighthouse
+
+21. Place two Lighthouses.
+22. Confirm original search animation.
+23. Switch Day/Evening/Night.
+24. Confirm only the beam receives the material change.
+25. Confirm original transparency.
+26. Confirm walls/lower windows unchanged.
+27. Pause a Lighthouse and change profiles.
+28. Confirm no animation restart/advance.
+
+### Global lighting/animation
+
+29. Pause All.
+30. Change lighting profile.
+31. Confirm animations stay paused.
+32. Place another animated pilot.
+33. Confirm paused startup and current emission.
+34. Auto: confirm current local time.
+35. Manual: confirm choice holds.
+36. Default: confirm exact authored appearances.
+
+### Debug
+
+37. Open Inspect Materials.
+38. Apply a magenta preview to one slot.
+39. Change profile while previewing.
+40. Close inspector.
+41. Confirm current environmental appearance returns.
+
+### Save/restore/lifetime
+
+42. Build a mixed pilot/scenery world.
+43. Rotate, scale and adjust heights.
+44. Select Night.
+45. Save.
+46. Clear.
+47. Restore at another AR location.
+48. Confirm restored Night emission.
+49. Confirm authoritative local transforms unchanged.
+50. Confirm independent restored editing.
+51. Delete a pilot and change profiles.
+52. Confirm no stale behavior/crash.
+53. Repeat Clear/Restore several times.
+54. Leave/reopen builder.
+55. Confirm Default and no stale material state.
+
+## Decision and scope
+
+Production implementation is prepared for the five device-verified slots only. **Mac compilation/XCTest and the new production-device acceptance are pending.** No new Claude separation task is required for these slots. No lantern-only Lighthouse control, individual-window controls, extra effects, animation changes, assets, manifest changes, preferences or save-schema changes are included. Do not expand beyond these pilots until Bryce approves the resulting appearance.

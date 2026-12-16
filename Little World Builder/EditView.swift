@@ -128,6 +128,7 @@ struct EditView: View {
 /// Explicitly chosen live slots only: no hard-coded USD name/index-to-part mapping.
 private struct RuntimeMaterialInspector: View {
     @EnvironmentObject var worldManager: WorldManager
+    @EnvironmentObject var sceneManager: SceneManager
     @Environment(\.dismiss) private var dismiss
     let instanceID: UUID
     @StateObject private var probe = RuntimeMaterialProbe()
@@ -138,10 +139,10 @@ private struct RuntimeMaterialInspector: View {
         NavigationStack {
             List {
                 Section {
-                    Text("Unverified runtime slots. Choose one to preview magenta emission, then check which visible part changes. No production emission is enabled.")
+                    Text("Observed runtime slots. Only the five documented pilot slots have verified part mappings. Choose one to preview magenta emission, then check which visible part changes. Production owns normal appearance; previews temporarily override a slot. Default cancels previews.")
                     Text(probe.message)
                     if let errorMessage { Text(errorMessage) }
-                    Button("Restore authored material") { probe.reset(); errorMessage = nil }
+                    Button("Restore current lighting appearance") { probe.reset(); errorMessage = nil }
                 }
                 Section("Imported material slots") {
                     ForEach(slots) { slot in
@@ -173,6 +174,9 @@ private struct RuntimeMaterialInspector: View {
         }
         .onReceive(worldManager.objectWillChange) { _ in
             // Published changes arrive before the mutation. Check registration on the next main-actor turn.
+            Task { @MainActor in probe.prune(using: worldManager) }
+        }
+        .onReceive(sceneManager.lighting.$configuration) { _ in
             Task { @MainActor in probe.prune(using: worldManager) }
         }
         .onDisappear { probe.reset(); slots.removeAll() }

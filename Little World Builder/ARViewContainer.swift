@@ -14,6 +14,7 @@ struct ARViewContainer: UIViewRepresentable {
         sceneManager.clearCurrentScene()
         worldManager.resetActiveWorld()
         worldManager.resetBuilderSessionAnimationState()
+        sceneManager.lighting.bindMaterials(to: worldManager.environmentalMaterials)
         placementSettings.resetPendingHeight()
         let view = CustomARView(frame:.zero,sessionSettings:sessionSettings,worldManager:worldManager)
         sceneManager.lighting.bind(to: view)
