@@ -6,7 +6,7 @@ The repository and Xcode project are currently named **Little World Builder**. â
 
 - Check `git status --short`, the branch, and current `main` before working. Preserve unrelated edits and inspect existing implementation before assuming a requested feature is missing.
 - Read this file first. Claude Code also reads `CLAUDE.md`; Blender-specific instructions live there rather than being duplicated here.
-- Read `Docs/ASSET_ONBOARDING.md` for binary handling and registration, `Docs/SurfacePlacementHeight.md` for current surface targeting, `Docs/HeightEditSessions.md` for height history, and `Docs/WorldSaveConfirmation.md` for save-result feedback, and `Docs/DockDeckPlacement.md` for props on the Dock deck.
+- Read `Docs/ASSET_ONBOARDING.md` for binary handling and registration, `Docs/SurfacePlacementHeight.md` for current surface targeting, `Docs/HeightEditSessions.md` for height history, and `Docs/WorldSaveConfirmation.md` for save-result feedback, and `Docs/DockDeckPlacement.md` for props on the Dock deck, and `Docs/AnimationPause.md` for per-object animation pause.
 - `Docs/GridPlacement.md` describes the original grid implementation; its historical statements about forcing ground/water Y to zero are superseded by the current surface-height code and documentation. Do not reintroduce that behavior.
 
 ## Verified project map
