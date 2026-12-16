@@ -2707,4 +2707,145 @@ extension Little_World_BuilderTests {
         }
     }
 
+
+    // MARK: - Local-time scene lighting
+
+    private func lightingCalendar(hoursFromGMT: Int = 0) -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: hoursFromGMT * 3600)!
+        return calendar
+    }
+
+    private func lightingDate(hour: Int, minute: Int = 0, second: Int = 0) -> Date {
+        lightingCalendar().date(from: DateComponents(year: 2026, month: 12, day: 16,
+                                                    hour: hour, minute: minute, second: second))!
+    }
+
+    func testLightingProfilesAndLocalTimeInterpolationIncludingMidnight() {
+        let calendar = lightingCalendar()
+        for (hour, time) in [(0, SceneTimeOfDay.night), (7, .morning), (12, .day), (18, .evening), (22, .night)] {
+            XCTAssertEqual(SceneLightingProfile.automatic(at: lightingDate(hour: hour), calendar: calendar), time.profile)
+        }
+        let midnightBefore = SceneLightingProfile.automatic(at: lightingDate(hour: 23, minute: 59, second: 59), calendar: calendar)
+        let midnightAfter = SceneLightingProfile.automatic(at: lightingDate(hour: 0), calendar: calendar)
+        XCTAssertEqual(midnightBefore, midnightAfter)
+        let halfway = SceneLightingProfile.automatic(at: lightingDate(hour: 6), calendar: calendar)
+        let night = SceneTimeOfDay.night.profile, morning = SceneTimeOfDay.morning.profile
+        for axis in 0..<3 {
+            XCTAssertEqual(halfway.color[axis], (night.color[axis] + morning.color[axis]) / 2, accuracy: 0.000001)
+        }
+        XCTAssertEqual(halfway.intensity, (night.intensity + morning.intensity) / 2)
+        XCTAssertEqual(halfway.environmentOffset, (night.environmentOffset + morning.environmentOffset) / 2)
+        XCTAssertNotEqual(SceneTimeOfDay.morning.profile, SceneTimeOfDay.evening.profile)
+        XCTAssertLessThan(night.intensity, SceneTimeOfDay.day.profile.intensity)
+        XCTAssertGreaterThan(night.intensity, 0) // Readability still needs the actual AR visual check.
+        XCTAssertEqual(SceneLightingProfile.automatic(at: lightingDate(hour: 12), calendar: lightingCalendar(hoursFromGMT: 6)), SceneTimeOfDay.evening.profile)
+    }
+
+    @MainActor
+    func testManualLightingHoldsAndAutoResamplesCurrentClock() {
+        var date = lightingDate(hour: 7)
+        let calendar = lightingCalendar()
+        let lighting = SceneLightingController(now: { date }, calendar: { calendar })
+        lighting.beginSession(); lighting.apply(.automatic)
+        XCTAssertTrue(lighting.isObservingClock)
+        XCTAssertEqual(lighting.resolvedProfile, SceneTimeOfDay.morning.profile)
+        for time in SceneTimeOfDay.allCases {
+            lighting.apply(.manual(time))
+            XCTAssertFalse(lighting.isObservingClock)
+            date = lightingDate(hour: 22)
+            lighting.refreshFromClock()
+            XCTAssertEqual(lighting.resolvedProfile, time.profile)
+        }
+        lighting.apply(.automatic)
+        XCTAssertEqual(lighting.resolvedProfile, SceneTimeOfDay.night.profile)
+        date = lightingDate(hour: 12); lighting.refreshFromClock()
+        XCTAssertEqual(lighting.resolvedProfile, SceneTimeOfDay.day.profile)
+        lighting.reset()
+        XCTAssertNil(lighting.resolvedProfile)
+        XCTAssertFalse(lighting.isObservingClock)
+        lighting.apply(.automatic); lighting.endSession()
+        XCTAssertFalse(lighting.isObservingClock)
+        lighting.beginSession(); lighting.refreshFromClock()
+        XCTAssertEqual(lighting.configuration, .default)
+        XCTAssertNil(lighting.resolvedProfile)
+    }
+
+    @MainActor
+    func testLightingClockAndForegroundNotificationsResampleAndStopAtSessionEnd() async {
+        var date = lightingDate(hour: 7)
+        var calendar = lightingCalendar()
+        let center = NotificationCenter()
+        let lighting = SceneLightingController(now: { date }, calendar: { calendar }, notifications: center)
+        lighting.beginSession(); lighting.apply(.automatic)
+        let notifications: [Notification.Name] = [UIApplication.didBecomeActiveNotification,
+            UIApplication.significantTimeChangeNotification, .NSSystemClockDidChange, .NSSystemTimeZoneDidChange]
+        for (index, name) in notifications.enumerated() {
+            let updated = expectation(description: "Refresh on \(name.rawValue)")
+            let subscription = lighting.$resolvedProfile.dropFirst().sink { _ in updated.fulfill() }
+            date = lightingDate(hour: index.isMultiple(of: 2) ? 12 : 7)
+            calendar = lightingCalendar(hoursFromGMT: index == 3 ? 5 : 0)
+            center.post(name: name, object: nil)
+            await fulfillment(of: [updated], timeout: 2)
+            XCTAssertEqual(lighting.resolvedProfile, SceneLightingProfile.automatic(at: date, calendar: calendar))
+            subscription.cancel()
+        }
+        lighting.endSession()
+        let unexpected = expectation(description: "Ended session ignores clock notifications")
+        unexpected.isInverted = true
+        let subscription = lighting.$resolvedProfile.dropFirst().sink { _ in unexpected.fulfill() }
+        center.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        await fulfillment(of: [unexpected], timeout: 0.1)
+        XCTAssertFalse(lighting.isObservingClock)
+        XCTAssertNil(lighting.resolvedProfile)
+        subscription.cancel()
+    }
+
+    @MainActor
+    func testTimeOfDayReusesLightAndPreservesManualAcrossRestoreAndPause() throws {
+        let scene = SceneManager(), manager = WorldManager()
+        scene.lighting.beginSession()
+        let anchor = AnchorEntity(world: .zero), root = Entity()
+        anchor.addChild(root); manager.activate(anchor: anchor, buildRoot: root); scene.activeAnchor = anchor
+        let (_, object) = registeredObject(id: "tree", name: "Tree", in: manager, root: root)
+        let transform = object.transform.matrix
+        scene.lighting.apply(.manual(.morning))
+        let light = try XCTUnwrap(anchor.children.compactMap { $0 as? DirectionalLight }.first)
+        for time in SceneTimeOfDay.allCases {
+            scene.lighting.apply(.manual(time))
+            XCTAssertEqual(anchor.children.count, 2)
+            XCTAssertTrue(light.parent === anchor)
+            XCTAssertEqual(light.light.intensity, time.profile.intensity)
+        }
+        manager.setSceneAnimationsPaused(true)
+        XCTAssertEqual(scene.lighting.configuration, .manual(.night))
+        XCTAssertEqual(object.transform.matrix, transform)
+        XCTAssertEqual(try XCTUnwrap(ScenePersistenceHelper.makeWorld(from: manager)).placedAssets.count, 1)
+        scene.clearCurrentScene()
+        let restored = AnchorEntity(world: SIMD3<Float>(1, 0, 2))
+        scene.activeAnchor = restored
+        XCTAssertTrue(light.parent === restored)
+        XCTAssertEqual(scene.lighting.configuration, .manual(.night))
+        XCTAssertFalse(scene.lighting.isObservingClock)
+        scene.lighting.endSession()
+        XCTAssertNil(light.parent)
+    }
+
+    @MainActor
+    func testLightingRestoresOriginalVirtualEnvironmentIntensity() {
+        let view = ARView(frame: .zero, cameraMode: .nonAR, automaticallyConfigureSession: false)
+        view.environment.lighting.intensityExponent = 0.75
+        let lighting = SceneLightingController()
+        lighting.beginSession(); lighting.bind(to: view)
+        XCTAssertEqual(view.environment.lighting.intensityExponent, 0.75)
+        lighting.apply(.manual(.night))
+        XCTAssertEqual(view.environment.lighting.intensityExponent, -0.75)
+        lighting.bind(to: view) // Rebinding cannot capture the modified value as the baseline.
+        lighting.reset()
+        XCTAssertEqual(view.environment.lighting.intensityExponent, 0.75)
+        lighting.apply(.manual(.evening)); lighting.endSession()
+        XCTAssertEqual(view.environment.lighting.intensityExponent, 0.75)
+        XCTAssertEqual(lighting.configuration, .default)
+    }
+
 }

@@ -1,58 +1,68 @@
-# Session virtual-object lighting foundation
+# Session virtual-object lighting and local time
 
-Reviewed baseline: `main` at `26fc393` (PR #68 merged). Branch: `codex/scene-lighting`. Existing dirty work on `codex/world-save-confirmation` was preserved in its original checkout.
+Foundation: PR #69 (`28f3988` merged), with the readable header control from PR #71 (`9d764e8` merged). This pass extends the existing `codex/lighting-device-confirmation` branch and PR #72, as requested. It includes the device-confirmation documentation commit `7a41469` and adds time-of-day behavior; it does not introduce another lighting system.
 
-## Current rendering and mechanism
+## Confirmed foundation and remaining visual gate
 
-`ARViewContainer.makeUIView` creates `CustomARView`, an `ARView` with its existing default AR camera mode. `CustomARView.configure` runs `ARWorldTrackingConfiguration` with horizontal/vertical plane detection and supported scene reconstruction. The app does not set light-estimation flags, environment lighting resources/intensity, exposure, camera background, or custom scene lights. Default therefore continues to rely on RealityKit/ARKit automatic AR lighting.
+**On-device AR light contribution confirmed by Bryce on 2026-12-16.** Bryce reported that the existing lighting toggle correctly switches objects within the scene between light and dark on a physical iPhone. This confirms visible virtual-content lighting in the app's actual AR mode and satisfies the foundation's device-visibility prerequisite.
 
-`SceneManager.lighting` owns a main-actor `SceneLightingController`. Its single application API is `apply(_:)`, with `reset()` returning to Default. The controller lives in the existing `CustomARView.swift` source file; no project resource/source wiring changes are needed.
+The iPhone model, iOS version, exact tested build commit, ambient lighting and toggle count were not supplied. Repository state when that confirmation was recorded was `main` at `9d764e8`; that is context, not an assertion of which binary Bryce tested. The confirmation does not cover the new four profiles, Auto sampling, environment-intensity adjustment or their lifecycle/material behavior. Those are pending the iPhone checklist below. No new device checks were performed by Codex.
 
-Default does not install any light or write to the AR environment/session/camera. In Debug only, Warm Test adds one `DirectionalLight`, warm RGB (1, 0.72, 0.45), intensity 1500 lux, angled downwards, without a shadow component. It supplements automatic lighting rather than disabling AR estimation. This uses RealityKit's native directional-light entity API, available within the app's iOS 18 deployment range. It does not replace materials or tint the camera feed.
+## Current rendering and owner
 
-**AR visual support is not verified in this pass.** The Linux host has no Apple SDK, Xcode, Simulator or iPhone. Attempts to retrieve Apple's API documentation were unavailable through this environment's network. Compilation, actual custom-light contribution in this AR configuration, and intensity/colour suitability require the Mac/iPhone checks below. Neither source inspection nor a future Simulator rendering establishes AR success. If the device ignores the custom light, report that limitation and keep this foundation unverified; do not increase intensity blindly or substitute screen/material tinting.
+`ARViewContainer.makeUIView` creates `CustomARView`, an `ARView` in its existing AR camera mode. `CustomARView.configure` runs the existing world-tracking configuration with horizontal/vertical plane detection and supported scene reconstruction. The app continues using automatic AR lighting; it does not change light-estimation flags, camera background/exposure, AR tracking or environment resources.
 
-## Lifetime and separation
+The existing main-actor `SceneManager.lighting` / `SceneLightingController` remains the single owner. `apply(_:)` selects a mode; `reset()` selects Default. One shadow-free `DirectionalLight` attaches to the existing world anchor alongside `build-root`, never to placed objects. Its color/intensity update in place, so existing, new and restored objects need no rebuild, material replacement or reparenting. There is no extra world anchor, shadow component, asset file, location permission or persisted lighting value.
 
-- The light is a child of the existing active world anchor, alongside `build-root`. No extra anchor is created and no placed object is reparented or rebuilt. Direction is relative to that anchor; it does not track the camera.
-- `SceneManager.activeAnchor` updates attachment when the first world is placed or an asynchronous restore commits. With no active world, the selected preset waits for an anchor.
-- Clear removes/detaches the light while retaining the preset for this builder session. Restore reattaches the same light to the new anchor. Repeated apply/toggle/attachment reuses one entity.
-- `ARViewContainer.makeUIView` starts a default lighting session. `ContentView.onDisappear` ends it, detaches/releases the light and resets Default. Late attachments/configurations after teardown are ignored until a new session begins.
-- This does not repair or redesign general AR-view/subscription teardown; that remains a separate performance investigation.
-- The light has `NonSelectableComponent`, no model geometry, no collision shape and no `LocalModelComponent`. It is not a registered object or eligible support. Existing collision targeting/selection does not acquire a new target.
-- Persistence snapshots registered placed objects, not the light/anchor children. No saved-world field or preferences write is added. All saved root-local transforms remain authoritative.
-- Animation pause only controls asset playback handles; it does not disable the light. New and restored assets receive the scene lighting in place.
-- Release compiles only Default; the test configuration, light construction and toggle are all `#if DEBUG`.
+For dim night, the same owner also adjusts **virtual environment lighting** through `ARView.environment.lighting.intensityExponent`, relative to the view's original value. This is not camera exposure. The original value is captured once when the view binds; Default and session teardown restore it exactly. The live AR contribution and night readability of this adjustment still require device testing. Additive directional light alone cannot darken the estimated ambient environment, so a cool low-intensity key alone would not guarantee a dim night.
 
-## Debug control and material limits
+Unlit/emissive materials may show little or no response. Transparent/reflective materials can respond differently from opaque props. Placement-guide code/materials are unchanged; its unlit outlines should remain stable, but verify the existing lit native indicator while changing virtual environment intensity. No workaround may tint the feed or replace asset materials if a visual issue is found.
 
-Build Debug on iPhone. The builder's upper-right **Lighting: Default / Lighting: Warm Test** button switches the preset. Place a world first to see a result. No production menu or day/night control was added.
+## Modes and shared profiles
 
-Lit materials such as the imported USD Preview Surface/PBR content are the intended recipients. Unlit materials and emissive-only appearances may show little or no difference. Transparent water, reflective surfaces and mixed materials can respond differently from opaque props. No material overrides, extra shadow effects, fog, lamps, textures or asset changes were added. The placement-guide code/materials are unchanged; its unlit outlines should remain stable, but check the existing lit native indicator on device for unintended appearance changes. This is a visual gate, not a claim that an AR run passed.
+The accessible **Lighting** menu occupies its own row below the builder header, before save feedback, and remains available without an object selection. The button displays the active mode and, for Manual, its selected period. These controls are available in Release as well as Debug; only the original Warm Test entry remains Debug-only.
 
-## Automated checks
+- **Default:** starting state of every builder session. No custom light is attached; original virtual environment intensity and automatic AR appearance are restored.
+- **Auto — Follow iPhone Time:** samples `Date()` with `Calendar.autoupdatingCurrent`, using the iPhone's local hour/minute/second. It never accumulates or accelerates simulation time. Switching from Manual to Auto samples the current clock immediately.
+- **Manual — Morning / Day / Evening / Night:** applies the chosen shared profile immediately and holds it as wall time advances. Manual has no running clock timer/notification observers.
 
-Four focused tests were added to the existing XCTest file under “Session virtual lighting”:
+| Shared profile | RGB | Key intensity (lux) | Environment exponent offset |
+| --- | --- | ---: | ---: |
+| Morning | 1, 0.76, 0.50 | 1300 | 0 |
+| Day | 1, 0.98, 0.92 | 1000 | 0 |
+| Evening | 1, 0.56, 0.30 | 1100 | −0.3 |
+| Night | 0.48, 0.62, 1 | 160 | −1.5 |
 
-1. Default/reset do not add entities or disturb the build root.
-2. Warm Test/reset/repeated apply reuse exactly one nonselectable, collision-free light.
-3. Clear/restore preserve the preset, object parenting/transforms and persistence records; animation pause and lighting reset remain independent.
-4. End-session cleanup releases the light, rejects late attachment, and a new session starts at Default.
+These are initial visual values, not device-calibrated measurements. Night retains a nonzero key light and some estimated environment light; readability across real rooms is still a physical-iPhone acceptance check.
 
-The first test also compiles in Release; Warm Test tests are Debug-only. Tests inspect entity/state invariants, not pixel appearance.
+Auto linearly blends the same profiles at local keyframes: Night 00:00–05:00, Morning 07:00, Day 12:00–15:00, Evening 18:00, Night 22:00–24:00. Identical Night endpoints make midnight continuous. Exact anchor times return the Manual profile unchanged. This is a fixed local-clock schedule, not sunrise/sunset/location logic.
 
-Host results: asset validator passed (68 manifest entries / 68 models, referenced PNG decode and no live LFS pointers); `git diff --check` passed. XCTest and generic iOS Debug build commands were attempted and could not start (`xcodebuild: command not found`, exit 127). No XCTest, compilation or physical-device result is claimed. No USDZ/PNG/manifest/project changes.
+## Clock and session lifetime
 
-On a Mac with Xcode 16+ / iOS 18+ SDK, run the complete `Little_World_BuilderTests` suite on a concrete available Simulator destination, Debug and Release simulator builds, and Debug/Release generic iOS builds with `CODE_SIGNING_ALLOWED=NO`. Check Release has no Warm Test control. Then sign/install a Debug build on iPhone.
+Auto refreshes once per minute, outside the AR frame callback. It also resamples on app activation, significant time change, system-clock change and system-time-zone change. The calendar provider is evaluated again for each sample. An injected clock, calendar provider and notification center make tests deterministic.
 
-## Pending physical-iPhone checklist
+Selecting a different mode cancels the previous timer/subscriptions. Leaving the builder cancels them, detaches/releases the light, restores the view's environment intensity and resets Default. Observers use weak captures, and queued refreshes are rejected after session end. A new session starts at Default with no clock work.
 
-Record iPhone model, iOS version, build commit and ambient room light. No physical-device checks have been performed for this PR.
+Clear detaches the light while keeping the mode and Auto clock within the current builder session. A newly placed or restored world's existing anchor receives the active light. Repeated toggles and anchor assignments reuse one entity. Lighting is not registered, selectable or collision-enabled and cannot become a support or a saved object. Schema-v2 root-relative transforms remain authoritative.
 
-1. Place an island, Tree, water tile and boat. Capture Default. Toggle Warm Test/Default ten times; verify a restrained but clearly visible warm contribution on lit virtual surfaces and restoration of the original Default look. Compare the real camera background, exposure and tracking; these must remain unchanged. Check guide/indicator appearance, Free/Grid contact and preview/confirmation parity.
-2. Inspect transparent water and highlights at close/grazing angles. Check for excessive warmth, unusable transparency or unexpected shadows. If there is no visible AR light contribution, record the failure rather than calling the mechanism verified.
-3. With Warm Test on, place another object. Toggle Pause All/Resume All and individual animation pause; lighting must remain active and the existing pause behavior must remain intact.
-4. Save the mixed scene, Clear, Restore at a new AR location. Warm Test must stay selected and light the restored objects. Compare saved instance IDs, positions, rotations and scales; no light should appear in saved records or become selectable/targetable.
-5. Leave/reopen the builder. Default must return, with no stale light. Repeat through several sessions and verify only one light appears when Warm Test is enabled. Check a Release build retains the previous AR appearance and has no lighting test menu.
+Animation pause controls only asset playback handles, not the lighting owner/timer. Global and individual pause therefore do not freeze Auto; applying/resetting lighting does not change pause state. No saved-world or preferences writes are added. General AR-view/subscription teardown remains a separate performance investigation.
 
-Status: **implementation prepared; Mac compilation/tests and physical AR visual verification pending**. Do not treat this as a validated day/night lighting contract.
+## Verification
+
+Existing foundation tests remain. Added deterministic XCTest coverage in `Little World BuilderTests/Little_World_BuilderTests.swift` covers all four profiles, shared Auto/Manual anchors, morning interpolation, midnight continuity, local time-zone conversion, Manual holding while time advances, switching to Auto's current clock, Default/session reset, clock/foreground/time-zone notifications and observer cleanup, one-light reuse through mode changes/Clear/Restore, pause independence and unchanged object transforms/persistence count. A non-AR test checks exact restoration of a pre-existing environment intensity; this is a state/API test, not proof of physical AR appearance.
+
+Host validation: `python3 Scripts/validate_assets.py` passed (68 entries / 68 models, referenced PNG decode, no live LFS pointers); `git diff --check` passed. XCTest and generic iOS Debug/Release build commands could not start because `xcodebuild` is unavailable on this Linux host (exit 127). No passing compilation/XCTest/Simulator result is claimed. No USDZ/PNG/catalog/project/save-format changes.
+
+On a Mac with Xcode 16+ and iOS 18+ SDK, run the full `Little_World_BuilderTests` suite using a concrete available Simulator destination, Debug/Release Simulator builds, and Debug/Release generic iOS builds with `CODE_SIGNING_ALLOWED=NO`. Install a signed build on iPhone for the visual checks.
+
+## Pending iPhone checklist for the new controls
+
+Record iPhone model, iOS version, tested commit and ambient room lighting.
+
+1. Place an island, Tree, water tile and boat. Try Default and each Manual profile. Confirm warm Morning/Evening, neutral Day, and cool dim but readable Night. Inspect transparent water at close/grazing angles. Default must restore the original look. Compare the camera feed/exposure/tracking and guide/indicator; they must remain unchanged. Confirm the purple Lighting label is readable and menus/VoiceOver expose the active mode and Manual choice.
+2. Select Auto and compare with current local time. Select a Manual period, wait, then return to Auto; it must use the current clock. Background/foreground the app and change device time/time zone in a controlled test; Auto must resample. Restore normal clock settings afterward. Manual must hold through those events. No accelerated timer is involved.
+3. Pause one animated object and Pause All. Auto must keep following the clock while the objects stay paused; lighting changes must not resume them.
+4. With a Manual profile active, place another object, Save, Clear and Restore at a different AR location. Compare root-local position, rotation, scale and instance IDs. The active Manual profile and its label must remain, and restored/new objects must use it without reconstruction or saved-light records.
+5. Leave/reopen the builder. Default must return, no old timer/light may remain, and repeated toggles/restore must not duplicate lights. Repeat with Auto active before leaving. Release must offer Default/Auto/Manual but no Warm Test entry.
+
+Status: **foundation AR visibility confirmed by Bryce; new time-of-day implementation prepared, with Mac build/XCTest and new iPhone appearance/lifecycle checks pending**.

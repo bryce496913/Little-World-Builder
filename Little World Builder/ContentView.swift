@@ -25,10 +25,8 @@ struct ContentView: View {
 
             VStack(alignment: .trailing, spacing: 12) {
                 ARTopBar(onMenu: { dismiss() })
-#if DEBUG
-                DebugSceneLightingToggle(lighting: sceneManager.lighting)
+                SceneLightingControl(lighting: sceneManager.lighting)
                     .padding(.horizontal, 16)
-#endif
                 if let feedback = saveConfirmation.feedback {
                     WorldSaveBanner(feedback: feedback)
                         .padding(.horizontal, 16)
@@ -118,16 +116,35 @@ private struct WorldSaveBanner: View {
     }
 }
 
-#if DEBUG
-/// Developer-only control, visible on a Debug iPhone build without a production menu.
-private struct DebugSceneLightingToggle: View {
+/// Always available, independently of object selection or animation pause.
+private struct SceneLightingControl: View {
     @ObservedObject var lighting: SceneLightingController
 
+    private var selection: String {
+        switch lighting.configuration {
+        case .default: return "Default"
+        case .automatic: return "Auto — Follow iPhone Time"
+        case .manual(let time): return "Manual — \(time.rawValue)"
+#if DEBUG
+        case .warmTest: return "Warm Test (Debug)"
+#endif
+        }
+    }
+
     var body: some View {
-        Button {
-            lighting.apply(lighting.configuration == .warmTest ? .default : .warmTest)
+        Menu {
+            Button("Default", action: lighting.reset)
+            Button("Auto — Follow iPhone Time") { lighting.apply(.automatic) }
+            Menu("Manual") {
+                ForEach(SceneTimeOfDay.allCases, id: \.self) { time in
+                    Button(time.rawValue) { lighting.apply(.manual(time)) }
+                }
+            }
+#if DEBUG
+            Button("Warm Test (Debug)") { lighting.apply(.warmTest) }
+#endif
         } label: {
-            Text(lighting.configuration == .warmTest ? "Lighting: Warm Test" : "Lighting: Default")
+            Text("Lighting: \(selection)")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(AppTheme.text)
                 .multilineTextAlignment(.center)
@@ -140,9 +157,8 @@ private struct DebugSceneLightingToggle: View {
                     .stroke(AppTheme.accent, lineWidth: 1))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Debug virtual lighting")
-        .accessibilityValue(lighting.configuration == .warmTest ? "Warm Test" : "Default")
-        .accessibilityHint("Toggles the scene's test light. Place an object first.")
+        .accessibilityLabel("Virtual world lighting")
+        .accessibilityValue(selection)
+        .accessibilityHint("Choose Default, follow iPhone time, or a fixed manual time of day.")
     }
 }
-#endif
