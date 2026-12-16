@@ -32,7 +32,16 @@ final class Model: ObservableObject, Identifiable {
     private var didPrepareGeometry = false
 
     init(entry: AssetManifestEntry, assetURL: URL, bundle: Bundle = .main,
-         entityLoader: @escaping (URL) -> AnyPublisher<ModelEntity, Error> = { ModelEntity.loadModelAsync(contentsOf: $0).eraseToAnyPublisher() }) {
+         entityLoader: @escaping (URL) -> AnyPublisher<ModelEntity, Error> = { url in
+             Deferred {
+                 Future<ModelEntity, Error> { promise in
+                     Task { @MainActor in
+                         do { promise(.success(try await ModelEntity(contentsOf: url))) }
+                         catch { promise(.failure(error)) }
+                     }
+                 }
+             }.eraseToAnyPublisher()
+         }) {
         self.entityLoader = entityLoader
         id = entry.id; name = entry.displayName; category = entry.category
         self.assetURL = assetURL; assetFileName = entry.fileName

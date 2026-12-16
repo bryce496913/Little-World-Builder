@@ -100,7 +100,7 @@ struct PlacementView: View {
         .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(AppTheme.highlight, lineWidth: 1))
         .padding(.horizontal, 16)
         .padding(.bottom, 24)
-        .onChange(of: placementSettings.selectedModel?.id) { _ in placementSettings.resetPendingRotation() }
+        .onChange(of: placementSettings.selectedModel?.id) { placementSettings.resetPendingRotation() }
     }
 
     private func placementModeLabel(_ title: String, mode: PlacementMode) -> some View {

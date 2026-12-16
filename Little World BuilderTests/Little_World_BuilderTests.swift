@@ -728,7 +728,7 @@ final class Little_World_BuilderTests: XCTestCase {
         for expected in newCatalogAssets + additionalStructureAssets {
             let entry = try XCTUnwrap(entries[expected.id])
             let model = Model(entry: entry, assetURL: root.appendingPathComponent("App Ready USDZ/\(entry.fileName)"))
-            let loaded = expectation(description: "Load \(entry.id) through ModelEntity.loadModelAsync")
+            let loaded = expectation(description: "Load \(entry.id) through the async ModelEntity initializer")
             model.asyncLoadModelEntity { success, error in
                 XCTAssertTrue(success, "\(entry.id): \(String(describing: error))")
                 loaded.fulfill()
@@ -2686,5 +2686,25 @@ extension Little_World_BuilderTests {
         XCTAssertEqual(anchor.children.count, 0)
     }
 #endif
+
+
+    @MainActor
+    func testDefaultAsyncModelInitializerReportsFailureAndAllowsRetry() async throws {
+        let entry = try XCTUnwrap(manifest().first)
+        let missing = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString).appendingPathExtension("usdz")
+        let model = Model(entry: entry, assetURL: missing)
+        for _ in 0..<2 {
+            let failed = expectation(description: "Async initializer failure completes its waiter")
+            model.asyncLoadModelEntity { success, error in
+                XCTAssertTrue(Thread.isMainThread)
+                XCTAssertFalse(success)
+                XCTAssertNotNil(error)
+                failed.fulfill()
+            }
+            await fulfillment(of: [failed], timeout: 10)
+            XCTAssertNil(model.modelEntity)
+        }
+    }
 
 }

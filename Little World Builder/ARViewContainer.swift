@@ -98,8 +98,8 @@ struct ARViewContainer: UIViewRepresentable {
         if target.isWaterSurface {
             guard let buildRoot = worldManager.buildRoot, let supportID = target.supportingObjectID,
                   let support = worldManager.entity(for: supportID), support.parent === buildRoot,
-                  let surface = support.components[WaterPlacementSurface.self] as? WaterPlacementSurface,
-                  let ready = support.components[PlacementSupportCollision.self] as? PlacementSupportCollision,
+                  let surface = support.components[WaterPlacementSurface.self],
+                  let ready = support.components[PlacementSupportCollision.self],
                   ready.isReady, ready.preparationID == surface.preparationID,
                   let contact = surface.geometry.resolving(result.transform, supportToBuildRoot: support.transformMatrix(relativeTo: buildRoot)) else {
                 placementSettings.publish(nil)
@@ -120,8 +120,8 @@ struct ARViewContainer: UIViewRepresentable {
         if target.isDeckSurface {
             guard let buildRoot = worldManager.buildRoot, let supportID = target.supportingObjectID,
                   let support = worldManager.entity(for: supportID), support.parent === buildRoot,
-                  let surface = support.components[DeckPlacementSurface.self] as? DeckPlacementSurface,
-                  let ready = support.components[PlacementSupportCollision.self] as? PlacementSupportCollision,
+                  let surface = support.components[DeckPlacementSurface.self],
+                  let ready = support.components[PlacementSupportCollision.self],
                   ready.isReady, ready.preparationID == surface.preparationID,
                   let contact = surface.geometry.resolving(result.transform, supportToBuildRoot: support.transformMatrix(relativeTo: buildRoot)) else {
                 placementSettings.publish(nil)

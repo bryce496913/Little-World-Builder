@@ -64,11 +64,13 @@ final class WorldSaveConfirmation: ObservableObject {
     @Published private(set) var feedback: WorldSaveFeedback?
     @Published private(set) var isSaving = false
     private var dismissal: Task<Void, Never>?
-    private let announce: (String) -> Void
+    private let announce: @MainActor (String) -> Void
 
-    init(announce: @escaping (String) -> Void = {
-        UIAccessibility.post(notification: .announcement, argument: $0)
-    }) { self.announce = announce }
+    init(announce: (@MainActor (String) -> Void)? = nil) {
+        self.announce = announce ?? { message in
+            UIAccessibility.post(notification: .announcement, argument: message)
+        }
+    }
 
     deinit { dismissal?.cancel() }
 

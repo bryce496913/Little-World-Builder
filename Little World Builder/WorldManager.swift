@@ -63,7 +63,7 @@ final class WorldManager: ObservableObject {
         if waterSnapshot != nil && deckSnapshot != nil { return false }
         guard let instanceID, let entity = entity(for: instanceID), let buildRoot else { return false }
         guard entity.parent === buildRoot, entity.isEnabled,
-              let ready = entity.components[PlacementSupportCollision.self] as? PlacementSupportCollision,
+              let ready = entity.components[PlacementSupportCollision.self],
               ready.isReady else { return false }
         if let waterSnapshot {
             return waterSnapshot.instanceID == instanceID && waterSnapshot.preparationID == ready.preparationID
@@ -176,7 +176,7 @@ final class WorldManager: ObservableObject {
     /// independently; the shared model template is never played or paused.
     @discardableResult
     func startAnimations(on entity: Entity, animations: [AnimationResource]? = nil) -> Bool {
-        guard let id = (entity.components[LocalModelComponent.self] as? LocalModelComponent)?.instanceID,
+        guard let id = (entity.components[LocalModelComponent.self])?.instanceID,
               let registered = self.entity(for: id), registered === entity else { return false }
         animationControllers.removeValue(forKey: id)?.forEach { $0.stop() }
         let clips = animations ?? entity.availableAnimations
