@@ -52,6 +52,7 @@ struct ContentView: View {
         }
         .onDisappear {
             self.worldManager.clearSelection()
+            self.worldManager.resetBuilderSessionAnimationState()
         }
     }
 }

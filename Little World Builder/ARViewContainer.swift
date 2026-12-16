@@ -12,6 +12,7 @@ struct ARViewContainer: UIViewRepresentable {
     func makeUIView(context: Context) -> CustomARView {
         sceneManager.clearCurrentScene()
         worldManager.resetActiveWorld()
+        worldManager.resetBuilderSessionAnimationState()
         placementSettings.resetPendingHeight()
         let view = CustomARView(frame:.zero,sessionSettings:sessionSettings,worldManager:worldManager)
         sceneManager.arView=view

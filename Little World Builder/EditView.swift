@@ -42,7 +42,14 @@ struct EditView: View {
                 }
                 .accessibilityLabel(paused ? "Resume animation" : "Pause animation")
                 .accessibilityValue(paused ? "Paused" : "Playing")
-                .accessibilityHint("Affects only \(record?.displayName ?? "the selected object")")
+                .accessibilityHint(worldManager.sceneAnimationsPaused
+                                   ? "Sets this object's own pause. All animations are paused for the scene, so it stays still until you resume all."
+                                   : "Affects only \(record?.displayName ?? "the selected object")")
+                if worldManager.sceneAnimationsPaused {
+                    Text("All animations are paused for the scene. This button sets this object's own pause for when you resume all.")
+                        .appText(.paragraph, color: AppTheme.mutedText)
+                        .multilineTextAlignment(.center)
+                }
             }
             AppButton("Reset Height", systemImage: "arrow.counterclockwise", style: .secondary) {
                 worldManager.resetSelectedHeight()

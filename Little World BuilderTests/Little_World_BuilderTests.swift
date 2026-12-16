@@ -2504,4 +2504,87 @@ extension Little_World_BuilderTests {
         cleared.resetActiveWorld()
         XCTAssertTrue(cleared.animationControllers.isEmpty); XCTAssertTrue(cleared.pausedAnimationInstanceIDs.isEmpty)
     }
+
+    // MARK: - Scene-level animation pause
+
+    @MainActor
+    func testScenePauseCombinesWithInstancePauseAndResumesOnlyUnpausedObjects() throws {
+        let (manager, _, copies, _, _) = try animatedScene()
+        let (a, b) = (copies[0].0, copies[1].0)
+        let controllerA = try XCTUnwrap(manager.animationControllers[a]?.first)
+        let controllerB = try XCTUnwrap(manager.animationControllers[b]?.first)
+        controllerB.time = 0.9
+        XCTAssertTrue(manager.setAnimationPaused(true, instanceID: a)) // A individually paused.
+        manager.setSceneAnimationsPaused(true)
+        XCTAssertTrue(controllerA.isPaused); XCTAssertTrue(controllerB.isPaused)
+        XCTAssertTrue(manager.isAnimationEffectivelyPaused(instanceID: b))
+        XCTAssertFalse(manager.isAnimationPaused(instanceID: b)) // B's own preference is unchanged.
+        let heldB = controllerB.time
+        // The object control changes only its own preference while the scene holds playback.
+        XCTAssertTrue(manager.setAnimationPaused(false, instanceID: a))
+        XCTAssertFalse(manager.isAnimationPaused(instanceID: a))
+        XCTAssertTrue(controllerA.isPaused, "Scene pause still holds A")
+        XCTAssertTrue(manager.setAnimationPaused(true, instanceID: a))
+        // Releasing the scene resumes only B, on the same handle from its held time.
+        manager.setSceneAnimationsPaused(false)
+        XCTAssertTrue(controllerA.isPaused)
+        XCTAssertFalse(controllerB.isPaused)
+        XCTAssertTrue(manager.animationControllers[b]?.first === controllerB)
+        XCTAssertEqual(controllerB.time, heldB, accuracy: 0.0001)
+        XCTAssertTrue(manager.setAnimationPaused(false, instanceID: a))
+        XCTAssertFalse(controllerA.isPaused)
+    }
+
+    @MainActor
+    func testObjectsAttachedDuringScenePauseStartPausedThenPlay() throws {
+        let (manager, buildRoot, copies, _, clip) = try animatedScene()
+        XCTAssertTrue(manager.setAnimationPaused(true, instanceID: copies[0].0))
+        manager.setSceneAnimationsPaused(true)
+        // A third object placed (or a late asynchronous load finishing) while paused.
+        let crabs = Model(entry: try XCTUnwrap(try manifest().first { $0.id == "crabs" }), assetURL: URL(fileURLWithPath: "unused"))
+        let third = ModelEntity(mesh: .generateBox(size: 0.1)); buildRoot.addChild(third)
+        let thirdID = UUID(); manager.register(third, model: crabs, instanceID: thirdID)
+        XCTAssertTrue(manager.startAnimations(on: third, animations: [clip]))
+        let controller = try XCTUnwrap(manager.animationControllers[thirdID]?.first)
+        XCTAssertTrue(controller.isPaused, "Starts paused; never advances a frame")
+        XCTAssertEqual(controller.time, 0, accuracy: 0.0001)
+        manager.setSceneAnimationsPaused(false)
+        XCTAssertFalse(controller.isPaused) // New object begins playing.
+        XCTAssertTrue(try XCTUnwrap(manager.animationControllers[copies[0].0]?.first).isPaused) // Individually paused stays.
+        XCTAssertFalse(try XCTUnwrap(manager.animationControllers[copies[1].0]?.first).isPaused)
+    }
+
+    @MainActor
+    func testScenePauseWorksInEmptySceneSurvivesClearRestoreAndResetsWithSession() throws {
+        let manager = WorldManager()
+        manager.setSceneAnimationsPaused(true) // No world and no selection yet.
+        XCTAssertTrue(manager.sceneAnimationsPaused)
+        let view = ARView(frame: .zero, cameraMode: .nonAR, automaticallyConfigureSession: false)
+        func newWorld() -> Entity {
+            let anchor = AnchorEntity(world: SIMD3<Float>.zero); view.scene.addAnchor(anchor)
+            let root = Entity(); anchor.addChild(root); manager.activate(anchor: anchor, buildRoot: root); return root
+        }
+        let crabs = Model(entry: try XCTUnwrap(try manifest().first { $0.id == "crabs" }), assetURL: URL(fileURLWithPath: "unused"))
+        var root = newWorld()
+        let first = ModelEntity(mesh: .generateBox(size: 0.1)); root.addChild(first); manager.register(first, model: crabs)
+        XCTAssertTrue(manager.startAnimations(on: first, animations: [try loopClip()]))
+        let saved = try XCTUnwrap(ScenePersistenceHelper.makeWorld(from: manager))
+        let json = String(decoding: try JSONEncoder().encode(saved), as: UTF8.self).lowercased()
+        XCTAssertFalse(json.contains("pause")); XCTAssertFalse(json.contains("animation"))
+        // Clear → Restore in the same builder session keeps the scene pause.
+        manager.resetActiveWorld()
+        XCTAssertTrue(manager.sceneAnimationsPaused)
+        XCTAssertTrue(manager.animationControllers.isEmpty)
+        root = newWorld()
+        XCTAssertTrue(manager.sceneAnimationsPaused)
+        let restored = ModelEntity(mesh: .generateBox(size: 0.1)); root.addChild(restored)
+        manager.register(restored, model: crabs, instanceID: try XCTUnwrap(saved.placedAssets.first).id)
+        XCTAssertTrue(manager.startAnimations(on: restored, animations: [try loopClip()]))
+        XCTAssertTrue(try XCTUnwrap(manager.animationControllers.values.first?.first).isPaused)
+        // Ending or starting a builder session resets it; restored objects then play.
+        manager.resetBuilderSessionAnimationState()
+        XCTAssertFalse(manager.sceneAnimationsPaused)
+        XCTAssertFalse(try XCTUnwrap(manager.animationControllers.values.first?.first).isPaused)
+        XCTAssertFalse(WorldManager().sceneAnimationsPaused)
+    }
 }
