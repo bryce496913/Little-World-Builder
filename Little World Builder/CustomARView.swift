@@ -8,6 +8,7 @@
 import RealityKit
 import ARKit
 import Combine
+import CryptoKit
 
 final class CustomARView: ARView {
     let nativePlacementManager = NativePlacementManager()
@@ -292,10 +293,10 @@ enum SceneTimeOfDay: String, CaseIterable {
 
     var profile: SceneLightingProfile {
         switch self {
-        case .morning: return .init(color: [1, 0.76, 0.50], intensity: 1300, environmentOffset: 0)
-        case .day: return .init(color: [1, 0.98, 0.92], intensity: 1000, environmentOffset: 0)
-        case .evening: return .init(color: [1, 0.56, 0.30], intensity: 1100, environmentOffset: -0.3)
-        case .night: return .init(color: [0.48, 0.62, 1], intensity: 160, environmentOffset: -1.5)
+        case .morning: return .init(color: [1, 0.76, 0.50], intensity: 1300, environmentOffset: 0, emission: .morning)
+        case .day: return .init(color: [1, 0.98, 0.92], intensity: 1000, environmentOffset: 0, emission: .day)
+        case .evening: return .init(color: [1, 0.56, 0.30], intensity: 1100, environmentOffset: -0.3, emission: .evening)
+        case .night: return .init(color: [0.48, 0.62, 1], intensity: 160, environmentOffset: -1.5, emission: .night)
         }
     }
 }
@@ -305,6 +306,7 @@ struct SceneLightingProfile: Equatable {
     let intensity: Float
     /// Relative to the ARView's original virtual environment intensity, never camera exposure.
     let environmentOffset: Float
+    var emission: EnvironmentalEmissionLevels = .day
 
     static func automatic(at date: Date, calendar: Calendar) -> Self {
         let parts = calendar.dateComponents([.hour, .minute, .second], from: date)
@@ -319,7 +321,8 @@ struct SceneLightingProfile: Equatable {
             let a = left.1.profile, b = right.1.profile
             return .init(color: a.color + (b.color - a.color) * t,
                          intensity: a.intensity + (b.intensity - a.intensity) * t,
-                         environmentOffset: a.environmentOffset + (b.environmentOffset - a.environmentOffset) * t)
+                         environmentOffset: a.environmentOffset + (b.environmentOffset - a.environmentOffset) * t,
+                         emission: a.emission.interpolated(to: b.emission, fraction: t))
         }
         return SceneTimeOfDay.night.profile
     }
@@ -339,6 +342,7 @@ final class SceneLightingController: ObservableObject {
     @Published private(set) var resolvedProfile: SceneLightingProfile?
     private weak var worldAnchor: AnchorEntity?
     private weak var arView: ARView?
+    private weak var materialOwner: EnvironmentalMaterialController?
     private var originalEnvironmentIntensity: Float?
     private var isSessionActive = false
     private var sceneLight: DirectionalLight?
@@ -356,6 +360,14 @@ final class SceneLightingController: ObservableObject {
     }
 
     func beginSession() { endSession(); isSessionActive = true }
+
+    func bindMaterials(to owner: EnvironmentalMaterialController) {
+        guard isSessionActive else { return }
+        if materialOwner !== owner { materialOwner?.endSession() }
+        owner.beginSession()
+        materialOwner = owner
+        refreshFromClock()
+    }
 
     func bind(to view: ARView) {
         guard isSessionActive, arView !== view else { return }
@@ -391,6 +403,11 @@ final class SceneLightingController: ObservableObject {
         case .warmTest: resolvedProfile = .init(color: [1, 0.72, 0.45], intensity: 1500, environmentOffset: 0)
 #endif
         }
+#if DEBUG
+        materialOwner?.apply(configuration == .warmTest ? nil : resolvedProfile?.emission)
+#else
+        materialOwner?.apply(resolvedProfile?.emission)
+#endif
         updateLight()
     }
 
@@ -399,6 +416,7 @@ final class SceneLightingController: ObservableObject {
     func endSession() {
         isSessionActive = false
         stopClock()
+        materialOwner?.endSession(); materialOwner = nil
         sceneLight?.removeFromParent(); sceneLight = nil
         restoreEnvironment()
         arView = nil; originalEnvironmentIntensity = nil; worldAnchor = nil
@@ -451,6 +469,294 @@ final class SceneLightingController: ObservableObject {
         light.light.intensity = profile.intensity
         if light.parent !== worldAnchor { worldAnchor.addChild(light) }
     }
+}
+
+// Production configuration: only the five Root slots verified by Bryce on 2026-12-16.
+enum EnvironmentalMaterialRole: CaseIterable, Hashable { case window, flame, innerFire, sparks, searchlight }
+
+struct EnvironmentalEmissionLevels: Equatable {
+    let window: Float, flame: Float, innerFire: Float, sparks: Float, searchlight: Float
+    static let morning = Self(window: 0.15, flame: 0.45, innerFire: 0.55, sparks: 0.35, searchlight: 0.15)
+    static let day = Self(window: 0, flame: 0.30, innerFire: 0.40, sparks: 0.20, searchlight: 0)
+    static let evening = Self(window: 0.65, flame: 0.80, innerFire: 0.90, sparks: 0.65, searchlight: 0.65)
+    static let night = Self(window: 1, flame: 1, innerFire: 1, sparks: 1, searchlight: 1)
+    func value(for role: EnvironmentalMaterialRole) -> Float {
+        switch role {
+        case .window: return window
+        case .flame: return flame
+        case .innerFire: return innerFire
+        case .sparks: return sparks
+        case .searchlight: return searchlight
+        }
+    }
+    func interpolated(to b: Self, fraction t: Float) -> Self {
+        func mix(_ a: Float, _ b: Float) -> Float { a + (b - a) * t }
+        return .init(window: mix(window, b.window), flame: mix(flame, b.flame),
+                     innerFire: mix(innerFire, b.innerFire), sparks: mix(sparks, b.sparks), searchlight: mix(searchlight, b.searchlight))
+    }
+}
+
+struct EnvironmentalMaterialConfiguration {
+    enum Selector: Equatable { case root }
+    enum SupportedType: Equatable { case physicallyBased }
+    enum Response: Equatable { case replaceWhenPositive, authoredPlusBoost }
+    enum Colour { case authored, fixed(SIMD3<Float>) }
+    let assetID: String
+    let selector: Selector = .root
+    let supportedType: SupportedType = .physicallyBased
+    let index: Int
+    let materialCount: Int
+    let sha256: String
+    let role: EnvironmentalMaterialRole
+    let colour: Colour
+    let response: Response
+    /// Replacement maximum, or maximum *additional* intensity for authoredPlusBoost.
+    let maximum: Float
+
+    static let registry: [Self] = [
+        .init(assetID: "small_cottage", index: 4, materialCount: 5,
+              sha256: "272320ad0046d410bde6d1b60ef39412360a5988a6a7fa03f889097be532f63d",
+              role: .window, colour: .fixed([1, 0.82, 0.55]), response: .replaceWhenPositive, maximum: 1.8),
+        .init(assetID: "campfire", index: 4, materialCount: 12,
+              sha256: "4fe2d54e9529d5e3aa32364e72e1c3b4be31b3b5a1ef66234f41354686926641",
+              role: .flame, colour: .fixed([1, 0.30, 0.06]), response: .replaceWhenPositive, maximum: 2),
+        .init(assetID: "campfire", index: 5, materialCount: 12,
+              sha256: "4fe2d54e9529d5e3aa32364e72e1c3b4be31b3b5a1ef66234f41354686926641",
+              role: .innerFire, colour: .fixed([1, 0.78, 0.24]), response: .replaceWhenPositive, maximum: 2.8),
+        .init(assetID: "campfire", index: 6, materialCount: 12,
+              sha256: "4fe2d54e9529d5e3aa32364e72e1c3b4be31b3b5a1ef66234f41354686926641",
+              role: .sparks, colour: .fixed([1, 0.58, 0.14]), response: .replaceWhenPositive, maximum: 1.4),
+        .init(assetID: "lighthouse", index: 6, materialCount: 7,
+              sha256: "fa0f87260659d1992bce982d4c1f616524797df725f4152a81e1c60a5bc8df11",
+              role: .searchlight, colour: .authored, response: .authoredPlusBoost, maximum: 1.5)
+    ]
+
+    func material(from original: PhysicallyBasedMaterial, strength: Float) -> PhysicallyBasedMaterial {
+        guard strength.isFinite, strength > 0 else { return original }
+        var result = original
+        if case .fixed(let rgb) = colour {
+            result.emissiveColor = .init(color: UIColor(red: CGFloat(rgb.x), green: CGFloat(rgb.y), blue: CGFloat(rgb.z), alpha: 1))
+        }
+        let amount = min(1, strength) * maximum
+        switch response {
+        case .replaceWhenPositive: result.emissiveIntensity = amount
+        case .authoredPlusBoost: result.emissiveIntensity = original.emissiveIntensity + amount
+        }
+        return result
+    }
+}
+
+/// Material lifetime owner, driven only by SceneLightingController and world registration events.
+/// Like WorldManager, entry points are called by the builder's main-thread lifecycle.
+final class EnvironmentalMaterialController {
+    private enum Appearance: Equatable {
+        case authored, environment(Float)
+#if DEBUG
+        case preview(UUID)
+#endif
+    }
+    private final class Slot {
+        weak var renderer: Entity?
+        let index: Int, count: Int
+        let original: PhysicallyBasedMaterial
+        let configuration: EnvironmentalMaterialConfiguration?
+        var last: Appearance = .authored
+#if DEBUG
+        var preview: UUID?
+#endif
+        init(renderer: Entity, index: Int, count: Int, original: PhysicallyBasedMaterial,
+             configuration: EnvironmentalMaterialConfiguration?) {
+            self.renderer = renderer; self.index = index; self.count = count
+            self.original = original; self.configuration = configuration
+        }
+    }
+    private final class Instance {
+        weak var root: Entity?
+        weak var parent: Entity?
+        var slots: [Slot]
+        init(root: Entity, slots: [Slot]) { self.root = root; parent = root.parent; self.slots = slots }
+    }
+    private var instances: [UUID: Instance] = [:]
+    private(set) var isSessionActive = false
+    private var packageChecks: [String: (URL, Int?, Date?, Bool)] = [:]
+    private let verify: (URL, String) -> Bool
+    private(set) var levels: EnvironmentalEmissionLevels?
+    private(set) var rejections: [UUID: String] = [:]
+    var instanceCount: Int { instances.count }
+    var bindingCount: Int { instances.values.reduce(0) { $0 + $1.slots.count } }
+    private(set) var assignmentCount = 0
+
+    init(verify: @escaping (URL, String) -> Bool = { url, expected in
+        guard let data = try? Data(contentsOf: url) else { return false }
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() == expected
+    }) { self.verify = verify }
+
+    func beginSession() { isSessionActive = true }
+    func endSession() {
+        isSessionActive = false
+        removeAll(); levels = nil
+    }
+
+    private func packageMatches(_ config: EnvironmentalMaterialConfiguration, url: URL) -> Bool {
+        guard url.lastPathComponent == config.assetID + ".usdz" else { return false }
+        let metadata = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        if let cached = packageChecks[config.assetID], cached.0 == url,
+           cached.1 == metadata?.fileSize, cached.2 == metadata?.contentModificationDate { return cached.3 }
+        let valid = verify(url, config.sha256)
+        packageChecks[config.assetID] = (url, metadata?.fileSize, metadata?.contentModificationDate, valid)
+        return valid
+    }
+
+    func register(_ root: Entity, instanceID: UUID, assetID: String, url: URL) {
+        guard isSessionActive, root.parent != nil, let identity = root.components[LocalModelComponent.self],
+              identity.instanceID == instanceID, identity.catalogAssetID == assetID else { return }
+        if let existing = instances[instanceID], existing.root === root { return }
+        remove(instanceID)
+        let configs = EnvironmentalMaterialConfiguration.registry.filter { $0.assetID == assetID }
+        guard let contract = configs.first else { return }
+        guard packageMatches(contract, url: url) else { reject(instanceID, "Package identity changed; selectors need revalidation"); return }
+        guard let model = root.components[ModelComponent.self], model.materials.count == contract.materialCount else {
+            reject(instanceID, "Root material layout differs from verified contract"); return
+        }
+        var slots: [Slot] = []
+        for config in configs {
+            guard model.materials.indices.contains(config.index), let material = model.materials[config.index] as? PhysicallyBasedMaterial else {
+                reject(instanceID, "Verified slot is missing or not PhysicallyBasedMaterial"); return
+            }
+            slots.append(Slot(renderer: root, index: config.index, count: model.materials.count,
+                              original: material, configuration: config))
+        }
+        let record = Instance(root: root, slots: slots)
+        instances[instanceID] = record
+        update(record)
+    }
+
+    func apply(_ levels: EnvironmentalEmissionLevels?) {
+        guard isSessionActive else { return }
+        self.levels = levels
+        for (id, record) in Array(instances) {
+            guard let root = record.root, let parent = record.parent, root.parent === parent else { remove(id); continue }
+#if DEBUG
+            if levels == nil { record.slots.forEach { $0.preview = nil } }
+#endif
+            let valid = record.slots.allSatisfy { slot in
+                guard let renderer = slot.renderer, let component = renderer.components[ModelComponent.self] else { return false }
+                return component.materials.count == slot.count && component.materials.indices.contains(slot.index)
+                    && component.materials[slot.index] is PhysicallyBasedMaterial
+            }
+            guard valid else { remove(id); reject(id, "Runtime material layout changed; override disabled"); continue }
+            update(record)
+#if DEBUG
+            if levels == nil {
+                record.slots.removeAll { $0.configuration == nil }
+                if record.slots.isEmpty { instances.removeValue(forKey: id) }
+            }
+#endif
+        }
+    }
+
+    func remove(_ id: UUID) {
+        if let record = instances.removeValue(forKey: id) { restore(record) }
+        rejections.removeValue(forKey: id)
+    }
+
+    /// Clear keeps the active lighting levels; new/restored instances inherit them immediately.
+    func removeAll() {
+        for record in instances.values { restore(record) }
+        instances.removeAll(); rejections.removeAll()
+    }
+
+    private func reject(_ id: UUID, _ reason: String) {
+        rejections[id] = reason
+#if DEBUG
+        print("ENVIRONMENT-MATERIAL \(id): \(reason)")
+#endif
+    }
+
+    private func appearance(for slot: Slot) -> Appearance {
+#if DEBUG
+        if let preview = slot.preview { return .preview(preview) }
+#endif
+        guard let config = slot.configuration, let levels else { return .authored }
+        let strength = levels.value(for: config.role)
+        return strength > 0 ? .environment(strength) : .authored
+    }
+
+    private func update(_ record: Instance) {
+        // Group only cached bindings, never traverse the scene. Batch a root's slot changes.
+        var groups: [ObjectIdentifier: [Slot]] = [:]
+        for slot in record.slots {
+            if let entity = slot.renderer { groups[ObjectIdentifier(entity), default: []].append(slot) }
+        }
+        for slots in groups.values {
+            guard let renderer = slots.first?.renderer, var model = renderer.components[ModelComponent.self],
+                  slots.allSatisfy({ $0.count == model.materials.count && model.materials.indices.contains($0.index)
+                      && model.materials[$0.index] is PhysicallyBasedMaterial }) else { continue }
+            var changed = false
+            for slot in slots {
+                let state = appearance(for: slot)
+                guard state != slot.last else { continue }
+                var material = slot.original
+                switch state {
+                case .authored: break
+                case .environment(let strength):
+                    if let config = slot.configuration { material = config.material(from: slot.original, strength: strength) }
+#if DEBUG
+                case .preview:
+                    material.emissiveColor = .init(color: .magenta); material.emissiveIntensity = 2
+#endif
+                }
+                model.materials[slot.index] = material
+                slot.last = state; changed = true
+            }
+            if changed { renderer.components.set(model); assignmentCount += 1 }
+        }
+    }
+
+    private func restore(_ record: Instance) {
+        for slot in record.slots {
+#if DEBUG
+            slot.preview = nil
+#endif
+        }
+        // Derive from authored state, not the currently modified values.
+        let saved = levels; levels = nil
+        update(record)
+        levels = saved
+    }
+
+#if DEBUG
+    func beginPreview(root: Entity, renderer: Entity, index: Int, instanceID: UUID) throws -> UUID {
+        guard isSessionActive else { throw RuntimeMaterialProbeError.inactiveInstance }
+        guard let model = renderer.components[ModelComponent.self], model.materials.indices.contains(index),
+              let original = model.materials[index] as? PhysicallyBasedMaterial else { throw RuntimeMaterialProbeError.unsupportedMaterial }
+        if let previous = instances[instanceID], previous.root !== root { remove(instanceID) }
+        let record = instances[instanceID] ?? Instance(root: root, slots: [])
+        let slot: Slot
+        if let existing = record.slots.first(where: { $0.renderer === renderer && $0.index == index }) {
+            guard existing.count == model.materials.count else { throw RuntimeMaterialProbeError.changedMaterialType }
+            slot = existing
+        }
+        else {
+            slot = Slot(renderer: renderer, index: index, count: model.materials.count, original: original, configuration: nil)
+            record.slots.append(slot)
+        }
+        let token = UUID(); slot.preview = token; instances[instanceID] = record
+        update(record)
+        return token
+    }
+
+    func hasPreview(_ token: UUID) -> Bool { instances.values.contains { $0.slots.contains { $0.preview == token } } }
+
+    func endPreview(_ token: UUID) {
+        for (id, record) in Array(instances) {
+            for slot in record.slots where slot.preview == token { slot.preview = nil }
+            update(record)
+            record.slots.removeAll { $0.configuration == nil && $0.preview == nil }
+            if record.slots.isEmpty { instances.removeValue(forKey: id) }
+        }
+    }
+#endif
 }
 
 #if DEBUG
@@ -542,48 +848,32 @@ enum RuntimeMaterialDiagnostics {
 @MainActor
 final class RuntimeMaterialProbe: ObservableObject {
     @Published private(set) var activeInstanceID: UUID?
-    @Published private(set) var message = "No slot selected. Runtime selectors are unverified."
+    @Published private(set) var message = "Choose a runtime slot. Only the five documented pilot slots have verified part mappings."
     private weak var root: Entity?
-    private weak var renderer: Entity?
-    private var selector: RuntimeMaterialSelector?
-    private var original: PhysicallyBasedMaterial?
-    private var originalMaterialCount = 0
+    private weak var owner: EnvironmentalMaterialController?
+    private var previewToken: UUID?
 
     func preview(_ selector: RuntimeMaterialSelector, instanceID: UUID, manager: WorldManager) throws {
         reset()
         guard let record = manager.record(for: instanceID), RuntimeMaterialDiagnostics.pilotIDs.contains(record.catalogAssetID),
               let root = record.entity, root.parent === manager.buildRoot else { throw RuntimeMaterialProbeError.inactiveInstance }
         let renderer = try RuntimeMaterialDiagnostics.resolve(selector, in: root)
-        guard var model = renderer.components[ModelComponent.self],
-              let original = model.materials[selector.index] as? PhysicallyBasedMaterial else {
-            throw RuntimeMaterialProbeError.unsupportedMaterial
-        }
-        self.root = root; self.renderer = renderer; self.selector = selector
-        self.original = original; originalMaterialCount = model.materials.count
-        var preview = original
-        preview.emissiveColor = .init(color: .magenta)
-        preview.emissiveIntensity = 2
-        // Only this instance's selected emissive properties change. Preserve all other fields/slots.
-        model.materials[selector.index] = preview
-        renderer.components.set(model)
+        let controller = manager.environmentalMaterials
+        previewToken = try controller.beginPreview(root: root, renderer: renderer, index: selector.index, instanceID: instanceID)
+        self.root = root; owner = controller
         activeInstanceID = instanceID
-        message = "Previewing one runtime slot. Verify the visible part and the second copy; this is not an S1 promotion."
+        message = "Temporary slot preview; closing restores the current environmental appearance. Check the other copy stays unchanged."
     }
 
     func reset() {
-        if let renderer, let selector, let original,
-           var model = renderer.components[ModelComponent.self], model.materials.count == originalMaterialCount,
-           model.materials.indices.contains(selector.index) {
-            model.materials[selector.index] = original
-            renderer.components.set(model)
-        }
-        original = nil; selector = nil; renderer = nil; root = nil; originalMaterialCount = 0
-        activeInstanceID = nil
-        message = "Authored material restored; no active preview."
+        if let previewToken { owner?.endPreview(previewToken) }
+        previewToken = nil; owner = nil; root = nil; activeInstanceID = nil
+        message = "Current environmental appearance restored (authored material in Default)."
     }
 
     func prune(using manager: WorldManager) {
         guard let id = activeInstanceID else { return }
+        guard let previewToken, owner?.hasPreview(previewToken) == true else { reset(); return }
         guard let root, manager.entity(for: id) === root, root.parent === manager.buildRoot else {
             reset(); return
         }

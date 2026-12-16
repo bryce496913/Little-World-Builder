@@ -1,6 +1,6 @@
 # Session virtual-object lighting and local time
 
-Foundation: PR #69 (`28f3988` merged), with the readable header control from PR #71 (`9d764e8` merged). This pass extends the existing `codex/lighting-device-confirmation` branch and PR #72, as requested. It includes the device-confirmation documentation commit `7a41469` and adds time-of-day behavior; it does not introduce another lighting system.
+Foundation: PR #69 (`28f3988` merged), with the readable header control from PR #71 (`9d764e8` merged). PR #72 added local-time and manual modes. Pass 072B.3 builds on the same owner on `codex/production-environmental-emission`, reviewed from main `21d292e`; it does not introduce another lighting system.
 
 ## Confirmed foundation and remaining visual gate
 
@@ -66,3 +66,13 @@ Record iPhone model, iOS version, tested commit and ambient room lighting.
 5. Leave/reopen the builder. Default must return, no old timer/light may remain, and repeated toggles/restore must not duplicate lights. Repeat with Auto active before leaving. Release must offer Default/Auto/Manual but no Warm Test entry.
 
 Status: **foundation AR visibility confirmed by Bryce; new time-of-day implementation prepared, with Mac build/XCTest and new iPhone appearance/lifecycle checks pending**.
+
+## Production environmental materials (Pass 072B.3)
+
+Bryce reported all 30 Pass 072B.2 iPhone checks passed on December 16, 2026 (Cottage 6, Campfire 9, Lighthouse 7, persistence/regression 8); device/OS/tested commit/logs were unspecified. The verified flattened RealityKit selectors are Root materials 4 for Cottage windows, 4/5/6 for Campfire flame/inner fire/sparks, and 6 for Lighthouse beam. Only these five regions are S1. The new production automatic implementation still needs its own device acceptance.
+
+`SceneLightingProfile.emission` now shares normalized values with the existing Auto interpolation: Morning (0.15, 0.45, 0.55, 0.35, 0.15), Day (0, 0.30, 0.40, 0.20, 0), Evening (0.65, 0.80, 0.90, 0.65, 0.65), Night (1, 1, 1, 1, 1), ordered windows/flame/inner fire/sparks/searchlight. No directional lighting or environment-exponent values changed. The same once-per-minute/clock-event mechanism updates materials, independently of playback pause.
+
+The existing lighting owner drives `WorldManager.environmentalMaterials`, a timer-free binding/lifetime service. Registration captures genuine authored PBR values on placed/restored clones and applies the active levels before animation startup. Clear retains the mode; session end restores/releases materials and rejects late registrations. Default restores authored appearance, including original beam emission. Debug Warm Test uses authored emission. Inspector previews temporarily take precedence through that same owner; other profile changes update the underlying state, dismissal restores the current profile, and Default cancels previews.
+
+Package hashes, root array counts, PBR types and the five indices fail closed on mismatch. Only emissive properties are changed by value copy; no material replacement, geometry, camera setting, transform, collision, animation or save-data change is involved. See `EnvironmentalMaterials.md` for exact registry/response maxima, preserved properties, tests and the **55 pending production iPhone checks**. The original 30 passed selector checks must not be reported as acceptance of this new implementation. Apple builds/tests remain unavailable on the Linux host.

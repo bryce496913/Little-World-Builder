@@ -2856,6 +2856,7 @@ extension Little_World_BuilderTests {
     private func materialProbeScene() -> (WorldManager, Model, ModelEntity, UUID, ModelEntity, ModelEntity) {
         let manager = WorldManager(), anchor = AnchorEntity(world: .zero), root = Entity()
         root.name = "build-root"; anchor.addChild(root); manager.activate(anchor: anchor, buildRoot: root)
+        manager.environmentalMaterials.beginSession()
         let entry = AssetManifestEntry(id: "lighthouse", fileName: "lighthouse.usdz", displayName: "Lighthouse",
                                        category: .structures, thumbnailFileName: "lighthouse.png", defaultScale: 1,
                                        rotationXDegrees: 0, placementRole: .structure, gridFootprint: .init(width: 1, depth: 1), snapBehavior: .ground)
@@ -3010,5 +3011,285 @@ extension Little_World_BuilderTests {
         }
     }
 #endif
+
+    // MARK: - Production environmental emission
+
+    @MainActor
+    private func emissionFixture(_ assetID: String, owner: EnvironmentalMaterialController? = nil)
+        -> (WorldManager, Model, ModelEntity, [(UUID, ModelEntity)]) {
+        let materials = owner ?? EnvironmentalMaterialController(verify: { _, _ in true })
+        let manager = WorldManager(environmentalMaterials: materials)
+        materials.beginSession()
+        let anchor = AnchorEntity(world: .zero), buildRoot = Entity(); buildRoot.name = "build-root"
+        anchor.addChild(buildRoot); manager.activate(anchor: anchor, buildRoot: buildRoot)
+        let entry = AssetManifestEntry(id: assetID, fileName: assetID + ".usdz", displayName: assetID,
+            category: .structures, thumbnailFileName: assetID + ".png", defaultScale: 1, rotationXDegrees: 0,
+            placementRole: .structure, gridFootprint: .init(width: 1, depth: 1), snapBehavior: .ground)
+        let model = Model(entry: entry, assetURL: URL(fileURLWithPath: "/fixture/" + assetID + ".usdz"))
+        var original = PhysicallyBasedMaterial()
+        original.emissiveIntensity = 0.4; original.baseColor = .init(tint: .brown)
+        original.roughness = .init(floatLiteral: 0.62); original.metallic = .init(floatLiteral: 0.31)
+        original.blending = .transparent(opacity: .init(floatLiteral: 0.16)); original.faceCulling = .none
+        let count = EnvironmentalMaterialConfiguration.registry.first { $0.assetID == assetID }?.materialCount ?? 5
+        let source = ModelEntity(mesh: .generateBox(size: 0.1), materials: Array(repeating: original, count: count))
+        model.modelEntity = source
+        let copies = (0..<2).map { _ -> (UUID, ModelEntity) in
+            let entity = source.clone(recursive: true); buildRoot.addChild(entity)
+            let id = UUID(); manager.register(entity, model: model, instanceID: id)
+            return (id, entity)
+        }
+        return (manager, model, source, copies)
+    }
+
+    func testEnvironmentalRegistryContainsOnlyFiveVerifiedRootSlotsAndSharedLevels() {
+        let registry = EnvironmentalMaterialConfiguration.registry
+        XCTAssertEqual(registry.count, 5)
+        XCTAssertEqual(Set(registry.map(\.assetID)), ["small_cottage", "campfire", "lighthouse"])
+        XCTAssertEqual(registry.filter { $0.assetID == "small_cottage" }.map(\.index), [4])
+        XCTAssertEqual(registry.filter { $0.assetID == "campfire" }.map(\.index), [4, 5, 6])
+        XCTAssertEqual(registry.filter { $0.assetID == "lighthouse" }.map(\.index), [6])
+        for config in registry {
+            XCTAssertEqual(config.selector, .root); XCTAssertEqual(config.supportedType, .physicallyBased)
+            XCTAssertTrue((0..<config.materialCount).contains(config.index)); XCTAssertEqual(config.sha256.count, 64)
+        }
+        XCTAssertEqual(SceneTimeOfDay.morning.profile.emission, .morning)
+        XCTAssertEqual(SceneTimeOfDay.day.profile.emission, .day)
+        XCTAssertEqual(SceneTimeOfDay.evening.profile.emission, .evening)
+        XCTAssertEqual(SceneTimeOfDay.night.profile.emission, .night)
+        XCTAssertEqual(EnvironmentalEmissionLevels.day.flame, 0.30)
+        XCTAssertEqual(EnvironmentalEmissionLevels.day.innerFire, 0.40)
+        XCTAssertEqual(EnvironmentalEmissionLevels.day.sparks, 0.20)
+        XCTAssertEqual(EnvironmentalEmissionLevels.day.window, 0)
+        XCTAssertEqual(EnvironmentalEmissionLevels.evening.searchlight, 0.65)
+    }
+
+    @MainActor
+    func testEmissionUsesAuthoredBaselineWithoutAccumulationAndPreservesSurfaceProperties() throws {
+        for assetID in ["small_cottage", "campfire", "lighthouse"] {
+            let (manager, _, source, copies) = emissionFixture(assetID)
+            let owner = manager.environmentalMaterials
+            let configs = EnvironmentalMaterialConfiguration.registry.filter { $0.assetID == assetID }
+            XCTAssertEqual(owner.bindingCount, configs.count * 2)
+            for time in SceneTimeOfDay.allCases {
+                owner.apply(time.profile.emission)
+                for (_, copy) in copies {
+                    let model = try XCTUnwrap(copy.model)
+                    for config in configs {
+                        let material = try XCTUnwrap(model.materials[config.index] as? PhysicallyBasedMaterial)
+                        let strength = time.profile.emission.value(for: config.role)
+                        let expected: Float = strength == 0 ? 0.4 : (config.response == .authoredPlusBoost ? 0.4 : 0) + config.maximum * strength
+                        XCTAssertEqual(material.emissiveIntensity, expected, accuracy: 0.00001)
+                        XCTAssertEqual(material.roughness.scale, 0.62); XCTAssertEqual(material.metallic.scale, 0.31)
+                        XCTAssertEqual(material.faceCulling, .none)
+                        XCTAssertEqual(material.baseColor.tint, .brown)
+                        if case .transparent(let opacity) = material.blending { XCTAssertEqual(opacity.scale, 0.16) }
+                        else { XCTFail("Original transparency lost") }
+                    }
+                    for index in model.materials.indices where !configs.contains(where: { $0.index == index }) {
+                        XCTAssertEqual((model.materials[index] as? PhysicallyBasedMaterial)?.emissiveIntensity, 0.4)
+                    }
+                }
+            }
+            for _ in 0..<20 { owner.apply(.morning); owner.apply(.night) }
+            let count = owner.assignmentCount; owner.apply(.night); owner.apply(.night)
+            XCTAssertEqual(owner.assignmentCount, count)
+            XCTAssertEqual(owner.bindingCount, configs.count * 2)
+            XCTAssertEqual((source.model?.materials[configs[0].index] as? PhysicallyBasedMaterial)?.emissiveIntensity, 0.4)
+            owner.apply(nil)
+            for (_, copy) in copies {
+                for config in configs { XCTAssertEqual((copy.model?.materials[config.index] as? PhysicallyBasedMaterial)?.emissiveIntensity, 0.4) }
+            }
+        }
+    }
+
+    @MainActor
+    func testEmissionRejectsChangedPackagesLayoutsTypesAndUnsupportedAssets() throws {
+        let rejectedOwner = EnvironmentalMaterialController(verify: { _, _ in false })
+        let (rejected, _, _, rejectedCopies) = emissionFixture("campfire", owner: rejectedOwner)
+        rejected.environmentalMaterials.apply(.night)
+        XCTAssertEqual(rejectedOwner.bindingCount, 0)
+        XCTAssertEqual(rejectedOwner.rejections.count, 2)
+        XCTAssertEqual((rejectedCopies[0].1.model?.materials[4] as? PhysicallyBasedMaterial)?.emissiveIntensity, 0.4)
+        let (unsupported, _, _, _) = emissionFixture("rock")
+        unsupported.environmentalMaterials.apply(.night); XCTAssertEqual(unsupported.environmentalMaterials.bindingCount, 0)
+        let (manager, model, source, copies) = emissionFixture("small_cottage")
+        var changed = try XCTUnwrap(copies[0].1.model); changed.materials.append(PhysicallyBasedMaterial())
+        copies[0].1.model = changed
+        var wrongType = try XCTUnwrap(copies[1].1.model); wrongType.materials[4] = SimpleMaterial()
+        copies[1].1.model = wrongType
+        manager.environmentalMaterials.apply(.night)
+        XCTAssertEqual(manager.environmentalMaterials.bindingCount, 0)
+        XCTAssertEqual(manager.environmentalMaterials.rejections.count, 2)
+        XCTAssertTrue(copies[1].1.model?.materials[4] is SimpleMaterial)
+        let missing = source.clone(recursive: true); missing.components.remove(ModelComponent.self)
+        try XCTUnwrap(manager.buildRoot).addChild(missing); let id = UUID(); manager.register(missing, model: model, instanceID: id)
+        XCTAssertNotNil(manager.environmentalMaterials.rejections[id])
+    }
+
+    @MainActor
+    func testLightingOwnerDrivesAutoManualEmissionAndSessionReset() throws {
+        var now = lightingDate(hour: 7)
+        let calendar = lightingCalendar()
+        let lighting = SceneLightingController(now: { now }, calendar: { calendar })
+        let (manager, _, _, copies) = emissionFixture("small_cottage")
+        let owner = manager.environmentalMaterials
+        lighting.beginSession(); lighting.bindMaterials(to: owner)
+        XCTAssertNil(owner.levels)
+        lighting.apply(.manual(.night)); XCTAssertEqual(owner.levels, .night)
+        now = lightingDate(hour: 12); lighting.refreshFromClock(); XCTAssertEqual(owner.levels, .night)
+        lighting.apply(.automatic); XCTAssertEqual(owner.levels, .day)
+        now = lightingDate(hour: 6); lighting.refreshFromClock()
+        XCTAssertEqual(try XCTUnwrap(owner.levels).window, 0.575, accuracy: 0.000001)
+        now = lightingDate(hour: 23, minute: 59, second: 59); lighting.refreshFromClock()
+        let before = owner.levels
+        now = lightingDate(hour: 0); lighting.refreshFromClock(); XCTAssertEqual(owner.levels, before)
+        lighting.endSession(); XCTAssertEqual(owner.bindingCount, 0); XCTAssertNil(owner.levels)
+        XCTAssertFalse(lighting.isObservingClock)
+        XCTAssertEqual((copies[0].1.model?.materials[4] as? PhysicallyBasedMaterial)?.emissiveIntensity, 0.4)
+    }
+
+    @MainActor
+    func testEmissionPlacementRestoreReusedIDsEditingPersistenceAndCleanup() throws {
+        let (manager, model, source, copies) = emissionFixture("campfire")
+        let owner = manager.environmentalMaterials; owner.apply(.night)
+        let (id, original) = copies[0]
+        XCTAssertTrue(manager.select(instanceID: id))
+        original.transform.rotation = simd_quatf(angle: 0.4, axis: [0, 1, 0]); original.scale *= 1.2
+        XCTAssertTrue(manager.adjustSelectedHeight(.raise)); XCTAssertTrue(manager.adjustSelectedHeight(.raise))
+        XCTAssertTrue(manager.undoSelectedHeightAdjustment()); XCTAssertTrue(manager.resetSelectedHeight())
+        let transform = original.transform.matrix
+        let before = try XCTUnwrap(ScenePersistenceHelper.makeWorld(from: manager))
+        owner.apply(.day); owner.apply(.evening); owner.apply(nil); owner.apply(.night)
+        let after = try XCTUnwrap(ScenePersistenceHelper.makeWorld(from: manager))
+        XCTAssertEqual(try JSONEncoder().encode(before.placedAssets), try JSONEncoder().encode(after.placedAssets))
+        XCTAssertEqual(original.transform.matrix, transform)
+        let saved = try XCTUnwrap(before.placedAssets.first { $0.id == id })
+        manager.resetActiveWorld(); XCTAssertEqual(owner.bindingCount, 0); XCTAssertEqual(owner.levels, .night)
+        XCTAssertEqual((original.model?.materials[4] as? PhysicallyBasedMaterial)?.emissiveIntensity, 0.4)
+        let anchor = AnchorEntity(world: SIMD3<Float>(1, 0, 2)), root = Entity(); anchor.addChild(root)
+        manager.activate(anchor: anchor, buildRoot: root)
+        let restored = source.clone(recursive: true); root.addChild(restored)
+        XCTAssertTrue(SavedPlacedAssetRestorer.apply(saved, to: restored, under: root))
+        manager.register(restored, model: model, instanceID: id)
+        XCTAssertEqual((restored.model?.materials[4] as? PhysicallyBasedMaterial)?.emissiveIntensity, 2)
+        XCTAssertEqual(restored.transform.matrix, transform)
+        XCTAssertEqual(owner.bindingCount, 3)
+        manager.register(restored, model: model, instanceID: id); XCTAssertEqual(owner.bindingCount, 3)
+        let replacement = source.clone(recursive: true); root.addChild(replacement)
+        manager.register(replacement, model: model, instanceID: id)
+        XCTAssertEqual((restored.model?.materials[4] as? PhysicallyBasedMaterial)?.emissiveIntensity, 0.4)
+        XCTAssertEqual((replacement.model?.materials[4] as? PhysicallyBasedMaterial)?.emissiveIntensity, 2)
+        manager.remove(entity: replacement); XCTAssertEqual(owner.bindingCount, 0)
+        XCTAssertEqual((replacement.model?.materials[4] as? PhysicallyBasedMaterial)?.emissiveIntensity, 0.4)
+    }
+
+    @MainActor
+    func testEmissionDoesNotChangePausedHandlesAndNewObjectsInheritProfile() throws {
+        let (manager, model, source, copies) = emissionFixture("campfire")
+        let (id, entity) = copies[0]
+        let animation = FromToByAnimation<Transform>(from: .identity, to: Transform(translation: [0.1, 0, 0]), duration: 2, bindTarget: .transform)
+        let clip = try AnimationResource.generate(with: animation)
+        XCTAssertTrue(manager.startAnimations(on: entity, animations: [clip]))
+        XCTAssertTrue(manager.setAnimationPaused(true, instanceID: id)); manager.setSceneAnimationsPaused(true)
+        let handle = try XCTUnwrap(manager.animationControllers[id]?.first); handle.time = 0.7
+        for levels in [EnvironmentalEmissionLevels.day, .morning, .evening, .night] {
+            manager.environmentalMaterials.apply(levels)
+            XCTAssertTrue(handle.isPaused); XCTAssertTrue(manager.animationControllers[id]?.first === handle)
+            XCTAssertEqual(handle.time, 0.7, accuracy: 0.00001)
+            XCTAssertTrue(manager.sceneAnimationsPaused)
+        }
+        let new = source.clone(recursive: true); try XCTUnwrap(manager.buildRoot).addChild(new)
+        let newID = UUID(); manager.register(new, model: model, instanceID: newID)
+        XCTAssertTrue(manager.startAnimations(on: new, animations: [clip]))
+        XCTAssertTrue(try XCTUnwrap(manager.animationControllers[newID]?.first).isPaused)
+        XCTAssertEqual((new.model?.materials[4] as? PhysicallyBasedMaterial)?.emissiveIntensity, 2)
+    }
+
+#if DEBUG
+    @MainActor
+    func testDebugPreviewAndProductionEmissionShareOneAuthoredBaseline() throws {
+        for assetID in ["small_cottage", "campfire", "lighthouse"] {
+            let (manager, _, source, copies) = emissionFixture(assetID)
+            let (id, entity) = copies[0]
+            let owner = manager.environmentalMaterials; owner.apply(.night)
+            let index = try XCTUnwrap(EnvironmentalMaterialConfiguration.registry.first { $0.assetID == assetID }).index
+            let slot = try XCTUnwrap(RuntimeMaterialDiagnostics.slots(in: entity).first { $0.entityPath.isEmpty && $0.index == index })
+            let probe = RuntimeMaterialProbe(); try probe.preview(RuntimeMaterialSelector(slot), instanceID: id, manager: manager)
+            owner.apply(.morning)
+            XCTAssertEqual((entity.model?.materials[index] as? PhysicallyBasedMaterial)?.emissiveIntensity, 2)
+            probe.reset()
+            let config = try XCTUnwrap(EnvironmentalMaterialConfiguration.registry.first { $0.assetID == assetID })
+            let morning = (config.response == .authoredPlusBoost ? Float(0.4) : 0) + config.maximum * EnvironmentalEmissionLevels.morning.value(for: config.role)
+            XCTAssertEqual(try XCTUnwrap(entity.model?.materials[index] as? PhysicallyBasedMaterial).emissiveIntensity, morning, accuracy: 0.00001)
+            XCTAssertEqual((source.model?.materials[index] as? PhysicallyBasedMaterial)?.emissiveIntensity, 0.4)
+            try probe.preview(RuntimeMaterialSelector(slot), instanceID: id, manager: manager)
+            owner.apply(nil); probe.prune(using: manager)
+            XCTAssertNil(probe.activeInstanceID)
+            XCTAssertEqual((entity.model?.materials[index] as? PhysicallyBasedMaterial)?.emissiveIntensity, 0.4)
+            XCTAssertEqual(owner.bindingCount, EnvironmentalMaterialConfiguration.registry.filter { $0.assetID == assetID }.count * 2)
+        }
+    }
+#endif
+
+    @MainActor
+    func testShippedVerifiedEmissionContractsThroughProductionLoadPlaceAndRestore() async throws {
+        for assetID in ["small_cottage", "campfire", "lighthouse"] {
+            let entry = try XCTUnwrap(try manifest().first { $0.id == assetID })
+            let model = Model(entry: entry, assetURL: root.appendingPathComponent("App Ready USDZ/\(entry.fileName)"))
+            let loaded = expectation(description: "Production emission load \(assetID)")
+            model.asyncLoadModelEntity { ok, error in XCTAssertTrue(ok, String(describing: error)); loaded.fulfill() }
+            await fulfillment(of: [loaded], timeout: 30)
+            let source = try XCTUnwrap(model.modelEntity), sourceComponent = try XCTUnwrap(model.modelEntity?.model)
+            let configs = EnvironmentalMaterialConfiguration.registry.filter { $0.assetID == assetID }
+            guard let contract = configs.first, sourceComponent.materials.count == contract.materialCount else {
+                XCTFail("Shipped root material layout changed for \(assetID)"); continue
+            }
+            let original = try configs.map { try XCTUnwrap(sourceComponent.materials[$0.index] as? PhysicallyBasedMaterial) }
+            let manager = WorldManager(), lighting = SceneLightingController()
+            let anchor = AnchorEntity(world: .zero), buildRoot = Entity(); anchor.addChild(buildRoot)
+            manager.activate(anchor: anchor, buildRoot: buildRoot)
+            lighting.beginSession(); lighting.bindMaterials(to: manager.environmentalMaterials); lighting.apply(.manual(.night))
+            let placed = try XCTUnwrap(model.makePlacementEntity(using: .identity)); buildRoot.addChild(placed)
+            let id = UUID(); manager.register(placed, model: model, instanceID: id)
+            XCTAssertNil(manager.environmentalMaterials.rejections[id])
+            XCTAssertEqual(manager.environmentalMaterials.bindingCount, configs.count)
+            for (config, baseline) in zip(configs, original) {
+                let result = try XCTUnwrap(placed.model?.materials[config.index] as? PhysicallyBasedMaterial)
+                XCTAssertEqual(result.emissiveIntensity, config.response == .authoredPlusBoost ? baseline.emissiveIntensity + config.maximum : config.maximum, accuracy: 0.0001)
+            }
+            let saved = try XCTUnwrap(ScenePersistenceHelper.makeWorld(from: manager)?.placedAssets.first)
+            manager.resetActiveWorld()
+            let nextAnchor = AnchorEntity(world: SIMD3<Float>(1, 0, 2)), nextRoot = Entity(); nextAnchor.addChild(nextRoot)
+            manager.activate(anchor: nextAnchor, buildRoot: nextRoot)
+            let restored = source.clone(recursive: true); nextRoot.addChild(restored)
+            XCTAssertTrue(SavedPlacedAssetRestorer.apply(saved, to: restored, under: nextRoot))
+            manager.register(restored, model: model, instanceID: saved.id)
+            XCTAssertNil(manager.environmentalMaterials.rejections[saved.id])
+            XCTAssertEqual(manager.environmentalMaterials.bindingCount, configs.count)
+            XCTAssertEqual(restored.transform.matrix, placed.transform.matrix)
+            lighting.reset()
+            for (config, baseline) in zip(configs, original) {
+                XCTAssertEqual((restored.model?.materials[config.index] as? PhysicallyBasedMaterial)?.emissiveIntensity, baseline.emissiveIntensity)
+                XCTAssertEqual((source.model?.materials[config.index] as? PhysicallyBasedMaterial)?.emissiveIntensity, baseline.emissiveIntensity)
+            }
+            lighting.endSession(); XCTAssertEqual(manager.environmentalMaterials.bindingCount, 0)
+        }
+    }
+
+    @MainActor
+    func testEmissionRejectsLateRegistrationAfterSessionTeardown() throws {
+        let (manager, model, source, copies) = emissionFixture("campfire")
+        let owner = manager.environmentalMaterials
+        owner.apply(.night); owner.endSession()
+        XCTAssertEqual(owner.bindingCount, 0)
+        XCTAssertNil(owner.levels)
+        let late = source.clone(recursive: true); try XCTUnwrap(manager.buildRoot).addChild(late)
+        manager.register(late, model: model)
+        owner.apply(.night)
+        XCTAssertEqual(owner.bindingCount, 0)
+        XCTAssertNil(owner.levels)
+        XCTAssertEqual((late.model?.materials[4] as? PhysicallyBasedMaterial)?.emissiveIntensity, 0.4)
+        XCTAssertEqual((copies[0].1.model?.materials[4] as? PhysicallyBasedMaterial)?.emissiveIntensity, 0.4)
+    }
 
 }
