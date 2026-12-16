@@ -34,6 +34,16 @@ struct EditView: View {
                 editButton("Undo height adjustment", icon: "arrow.uturn.backward") { worldManager.undoSelectedHeightAdjustment() }
                     .disabled(!worldManager.heightAdjustmentState.canUndo)
             }
+            if let id = record?.id, worldManager.hasAnimations(instanceID: id) {
+                let paused = worldManager.isAnimationPaused(instanceID: id)
+                AppButton(paused ? "Resume Animation" : "Pause Animation",
+                          systemImage: paused ? "play.fill" : "pause.fill", style: .secondary) {
+                    worldManager.setAnimationPaused(!paused, instanceID: id)
+                }
+                .accessibilityLabel(paused ? "Resume animation" : "Pause animation")
+                .accessibilityValue(paused ? "Paused" : "Playing")
+                .accessibilityHint("Affects only \(record?.displayName ?? "the selected object")")
+            }
             AppButton("Reset Height", systemImage: "arrow.counterclockwise", style: .secondary) {
                 worldManager.resetSelectedHeight()
             }

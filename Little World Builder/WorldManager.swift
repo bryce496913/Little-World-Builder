@@ -38,6 +38,10 @@ final class WorldManager: ObservableObject {
     @Published private(set) var interactionState: BuilderInteractionState = .browse
     private(set) var heightEditSession: HeightEditSession?
     @Published private(set) var heightAdjustmentState: HeightAdjustmentState = .inactive
+    /// Runtime-only playback handles for each placed instance's bundled clips. Never saved.
+    @Published private(set) var animationControllers: [UUID: [AnimationPlaybackController]] = [:]
+    /// Instance IDs (never catalog IDs) whose animations the user paused. Never saved.
+    @Published private(set) var pausedAnimationInstanceIDs: Set<UUID> = []
 
     func activate(anchor: AnchorEntity, buildRoot: Entity) { resetActiveWorld(); self.activeAnchor = anchor; self.buildRoot = buildRoot }
     func register(_ entity: ModelEntity, model: Model, instanceID: UUID = UUID(), displayName: String? = nil, category: ModelCategory? = nil) {
@@ -139,6 +143,7 @@ final class WorldManager: ObservableObject {
     func removeSelected() -> Bool {
         guard let id = interactionState.selection?.instanceID else { return false }
         let entity = placedAssets.removeValue(forKey: id)?.entity
+        releaseAnimations(for: id)
         entity?.removeFromParent()
         interactionState = .browse
         endHeightSession()
@@ -148,11 +153,59 @@ final class WorldManager: ObservableObject {
     func remove(entity: Entity) {
         if let item = placedAssets.first(where: { $0.value.entity === entity }) {
             placedAssets.removeValue(forKey: item.key)
+            releaseAnimations(for: item.key)
             if interactionState.selection?.instanceID == item.key { interactionState = .browse; endHeightSession() }
         }
         entity.removeFromParent()
     }
-    func resetActiveWorld() { pendingWorldRestoreID = nil; activeAnchor?.removeFromParent(); activeAnchor=nil; buildRoot=nil; placedAssets.removeAll(); interactionState = .browse; endHeightSession(); setGridConfiguration(nil) }
+    func resetActiveWorld() {
+        pendingWorldRestoreID = nil; activeAnchor?.removeFromParent(); activeAnchor=nil; buildRoot=nil; placedAssets.removeAll()
+        for id in Array(animationControllers.keys) { releaseAnimations(for: id) }
+        pausedAnimationInstanceIDs.removeAll()
+        interactionState = .browse; endHeightSession(); setGridConfiguration(nil)
+    }
+
+    // MARK: - Per-instance animation playback
+
+    /// Loops every clip bundled with this registered placed root and keeps the handles. Call once
+    /// the root is registered and in the scene. A clip starts already paused if this instance is
+    /// paused, so a late or repeated start never advances a paused pose. Each placed clone plays
+    /// independently; the shared model template is never played or paused.
+    @discardableResult
+    func startAnimations(on entity: Entity, animations: [AnimationResource]? = nil) -> Bool {
+        guard let id = (entity.components[LocalModelComponent.self] as? LocalModelComponent)?.instanceID,
+              let registered = self.entity(for: id), registered === entity else { return false }
+        animationControllers.removeValue(forKey: id)?.forEach { $0.stop() }
+        let clips = animations ?? entity.availableAnimations
+#if DEBUG
+        print("Animation: \(entity.name) has \(clips.count) bundled clip(s)")
+#endif
+        let paused = pausedAnimationInstanceIDs.contains(id)
+        let controllers = clips.map { entity.playAnimation($0.repeat(), transitionDuration: 0, startsPaused: paused) }
+        if !controllers.isEmpty { animationControllers[id] = controllers }
+        return !controllers.isEmpty
+    }
+
+    /// True only for a live registered instance that has playback handles (static assets: false).
+    func hasAnimations(instanceID: UUID) -> Bool {
+        record(for: instanceID) != nil && !(animationControllers[instanceID]?.isEmpty ?? true)
+    }
+
+    func isAnimationPaused(instanceID: UUID) -> Bool { pausedAnimationInstanceIDs.contains(instanceID) }
+
+    /// Pauses at the current pose, or resumes from it without restarting the loop.
+    @discardableResult
+    func setAnimationPaused(_ paused: Bool, instanceID: UUID) -> Bool {
+        guard hasAnimations(instanceID: instanceID), let controllers = animationControllers[instanceID] else { return false }
+        for controller in controllers { if paused { controller.pause() } else { controller.resume() } }
+        if paused { pausedAnimationInstanceIDs.insert(instanceID) } else { pausedAnimationInstanceIDs.remove(instanceID) }
+        return true
+    }
+
+    private func releaseAnimations(for id: UUID) {
+        animationControllers.removeValue(forKey: id)?.forEach { $0.stop() }
+        pausedAnimationInstanceIDs.remove(id)
+    }
 
     func belongsToActiveBuildRoot(_ entity: Entity?) -> Bool {
         guard let buildRoot, var current = entity else { return false }

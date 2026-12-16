@@ -2400,4 +2400,108 @@ extension Little_World_BuilderTests {
         PlacementCollisionGeometry.prepare(unflagged, category: dock.category, role: dock.placementRole)
         XCTAssertNil(unflagged.components[PlacementSupportCollision.self])
     }
+
+    // MARK: - Per-instance animation pause
+
+    private func loopClip() throws -> AnimationResource {
+        let bob = FromToByAnimation<Transform>(from: Transform(translation: [0, 0, 0]), to: Transform(translation: [0, 0.1, 0]),
+                                               duration: 2, bindTarget: .transform)
+        return try AnimationResource.generate(with: bob)
+    }
+
+    /// Two placed copies of one animated catalog asset plus one static asset, in a live scene.
+    @MainActor
+    private func animatedScene() throws -> (WorldManager, Entity, [(UUID, ModelEntity)], (UUID, ModelEntity), AnimationResource) {
+        let view = ARView(frame: .zero, cameraMode: .nonAR, automaticallyConfigureSession: false)
+        let anchor = AnchorEntity(world: SIMD3<Float>.zero); view.scene.addAnchor(anchor)
+        let buildRoot = Entity(); anchor.addChild(buildRoot)
+        let manager = WorldManager(); manager.activate(anchor: anchor, buildRoot: buildRoot)
+        let entries = try manifest()
+        let crabs = Model(entry: try XCTUnwrap(entries.first { $0.id == "crabs" }), assetURL: URL(fileURLWithPath: "unused"))
+        let rock = Model(entry: try XCTUnwrap(entries.first { $0.id == "rock" }), assetURL: URL(fileURLWithPath: "unused"))
+        let clip = try loopClip()
+        var copies: [(UUID, ModelEntity)] = []
+        for x: Float in [0, 0.5] {
+            let entity = ModelEntity(mesh: .generateBox(size: 0.1)); entity.position.x = x; buildRoot.addChild(entity)
+            let id = UUID(); manager.register(entity, model: crabs, instanceID: id)
+            XCTAssertTrue(manager.startAnimations(on: entity, animations: [clip]))
+            copies.append((id, entity))
+        }
+        let still = ModelEntity(mesh: .generateBox(size: 0.1)); buildRoot.addChild(still)
+        let stillID = UUID(); manager.register(still, model: rock, instanceID: stillID)
+        XCTAssertFalse(manager.startAnimations(on: still, animations: []))
+        return (manager, buildRoot, copies, (stillID, still), clip)
+    }
+
+    @MainActor
+    func testPausingOneInstanceHoldsItsPoseAndLeavesTheOtherCopyPlaying() throws {
+        let (manager, _, copies, (stillID, _), _) = try animatedScene()
+        let (a, b) = (copies[0].0, copies[1].0)
+        XCTAssertTrue(manager.hasAnimations(instanceID: a)); XCTAssertTrue(manager.hasAnimations(instanceID: b))
+        XCTAssertFalse(manager.hasAnimations(instanceID: stillID)) // Static asset: no control.
+        XCTAssertFalse(manager.setAnimationPaused(true, instanceID: stillID))
+        let controllerA = try XCTUnwrap(manager.animationControllers[a]?.first)
+        let controllerB = try XCTUnwrap(manager.animationControllers[b]?.first)
+        controllerA.time = 0.7 // A mid-loop pose.
+        XCTAssertTrue(manager.select(instanceID: a))
+        XCTAssertTrue(manager.setAnimationPaused(true, instanceID: a))
+        XCTAssertTrue(manager.isAnimationPaused(instanceID: a)); XCTAssertTrue(controllerA.isPaused)
+        XCTAssertFalse(manager.isAnimationPaused(instanceID: b)); XCTAssertFalse(controllerB.isPaused)
+        XCTAssertTrue(controllerB.isPlaying)
+        let held = controllerA.time
+        // Switching selection and coming back keeps the pause, keyed by instance, not catalog ID.
+        XCTAssertTrue(manager.select(instanceID: b)); manager.clearSelection()
+        XCTAssertTrue(manager.select(instanceID: a))
+        XCTAssertTrue(manager.isAnimationPaused(instanceID: a)); XCTAssertFalse(manager.isAnimationPaused(instanceID: b))
+        XCTAssertEqual(controllerA.time, held, accuracy: 0.0001)
+        // Resume continues from the held time with the same handle: no restart, no new playback.
+        XCTAssertTrue(manager.setAnimationPaused(false, instanceID: a))
+        XCTAssertTrue(manager.animationControllers[a]?.first === controllerA)
+        XCTAssertFalse(controllerA.isPaused)
+        XCTAssertEqual(controllerA.time, held, accuracy: 0.0001)
+        XCTAssertFalse(manager.isAnimationPaused(instanceID: a))
+    }
+
+    @MainActor
+    func testLateStartAppliesPauseAndEditsStillWorkWhilePaused() throws {
+        let (manager, _, copies, _, clip) = try animatedScene()
+        let (id, entity) = copies[0]
+        XCTAssertTrue(manager.setAnimationPaused(true, instanceID: id))
+        // A playback setup that completes later starts already paused, never advancing.
+        XCTAssertTrue(manager.startAnimations(on: entity, animations: [clip]))
+        XCTAssertTrue(try XCTUnwrap(manager.animationControllers[id]?.first).isPaused)
+        XCTAssertEqual(manager.animationControllers[id]?.count, 1) // Old handles replaced, not stacked.
+        XCTAssertTrue(manager.select(instanceID: id))
+        let before = entity.transform
+        entity.transform = SelectionTransformEditor.rotated(entity.transform, radians: .pi / 8)
+        entity.transform = SelectionTransformEditor.scaled(entity.transform, factor: 1.1)
+        XCTAssertNotEqual(entity.transform.matrix, before.matrix)
+        XCTAssertTrue(manager.adjustSelectedHeight(.raise))
+        XCTAssertTrue(manager.isAnimationPaused(instanceID: id))
+        // An unregistered template or placement preview has no playback owner.
+        let preview = ModelEntity(mesh: .generateBox(size: 0.1))
+        XCTAssertFalse(manager.startAnimations(on: preview, animations: [clip]))
+    }
+
+    @MainActor
+    func testDeleteAndClearReleasePlaybackAndPauseStateWhichIsNeverSaved() throws {
+        let (manager, _, copies, _, _) = try animatedScene()
+        let (a, b) = (copies[0].0, copies[1].0)
+        XCTAssertTrue(manager.setAnimationPaused(true, instanceID: a))
+        XCTAssertTrue(manager.setAnimationPaused(true, instanceID: b))
+        let world = try XCTUnwrap(ScenePersistenceHelper.makeWorld(from: manager))
+        let json = String(decoding: try JSONEncoder().encode(world), as: UTF8.self).lowercased()
+        XCTAssertFalse(json.contains("pause")); XCTAssertFalse(json.contains("animation")); XCTAssertFalse(json.contains("playback"))
+        let controllerA = try XCTUnwrap(manager.animationControllers[a]?.first)
+        XCTAssertTrue(manager.select(instanceID: a)); XCTAssertTrue(manager.removeSelected())
+        XCTAssertNil(manager.animationControllers[a]); XCTAssertFalse(manager.isAnimationPaused(instanceID: a))
+        XCTAssertFalse(controllerA.isPlaying)
+        XCTAssertTrue(manager.isAnimationPaused(instanceID: b)) // The other copy is untouched.
+        manager.remove(entity: copies[1].1)
+        XCTAssertNil(manager.animationControllers[b]); XCTAssertFalse(manager.isAnimationPaused(instanceID: b))
+        let (cleared, _, more, _, _) = try animatedScene()
+        XCTAssertTrue(cleared.setAnimationPaused(true, instanceID: more[0].0))
+        cleared.resetActiveWorld()
+        XCTAssertTrue(cleared.animationControllers.isEmpty); XCTAssertTrue(cleared.pausedAnimationInstanceIDs.isEmpty)
+    }
 }
