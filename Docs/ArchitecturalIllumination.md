@@ -2,6 +2,12 @@
 
 Reviewed baseline: `main` at **`f99d2506fe9fac05b9e18f33e5d7a87dde7bcbc0`** (PR #76 merged). Branch: `codex/architectural-illumination`. PR #77 at `417bb1b9345d0cf873e10f48666aaa2b87130203` supplies the investigation; it was read, not merged. Its mapping document is included unchanged apart from the gate note below so the handoff is self-contained.
 
+## Reported architectural acceptance — 072D.2A
+
+Bryce reports **18/18 architectural acceptance checks passed** and authorizes proceeding directly to 072D.2B. No per-step breakdown, exact tested commit, iPhone model, iOS version or runtime layout reports were supplied with that confirmation. Record this as consolidated user-reported device acceptance; do not individually sign off every item of the longer village checklist or invent array counts/selectors. Combined with the earlier 63 environmental-material checks, there are **81 reported successful checks**. These are not new Codex device runs or measured performance results.
+
+Architectural effects remain Debug-gated. Production promotion for **both architectural and natural/magical batches is deferred to 072D.3**, after the new batch is reviewed and complete selector contracts are recorded. Natural/magical device acceptance is pending.
+
 ## Scope and approval gate
 
 The **Lighting** menu in Debug has **Preview Architectural Illumination (Debug)**, initially off. Enable it, then switch Day/Night for the proposed village effects. The label shows Architecture Preview while enabled. Default and Debug Warm Test retain authored emission. Toggling candidates never changes the existing Cottage, Campfire or Lighthouse searchlight policies.
@@ -54,9 +60,9 @@ For the normal Day/Night verification, use **Lighting → Copy Architectural Run
 
 For visual acceptance or a mismatch, use the existing Inspect Materials sheet: select the proposed slot, note the region, isolation/unrelated geometry, animation, Placed/Restored phase, restoration result and visual decision, then Record and Copy. The JSON includes the automatic experiment metadata plus the tester's answers. Record an accepted result for both a placed and restored instance. Unsupported material/index/root/package failures are visible in the automatic report; do not manually hunt every slot. Reports are session-local and must be copied before exit. No material/entity handles are serialized.
 
-## Consolidated iPhone acceptance — pending
+## Original architectural iPhone checklist — reference after consolidated acceptance
 
-Record **iPhone model / iOS / tested commit**. No new device check has been performed by Codex.
+Record **iPhone model / iOS / tested commit**. No new device check has been performed by Codex. The 18/18 report above supersedes the prior aggregate pending status; individual rows below are not a supplied itemized result.
 
 1. Build one village with Cottage, all nine candidates, Campfire, suitable island/water tiles. Enable architecture preview. Try Default → Day → Morning → Evening → Night → Auto. Confirm authored Day/Default, subtle morning and warm night, readable camera/guide/water unchanged, and the three accepted pilots still correct. Copy the automatic report once.
 2. Confirm only the table's named regions illuminate. Dock must use the upper insert, never low deck fittings; if it is only a cap, reject/skip. Watch Tower must read as a lantern, otherwise skip. Lighthouse lantern/windows intentionally glow together, with its beam independently working. Pirate Ship's combined fixtures must be suitable, otherwise reject. Hut/Shack ornaments, boat walls/hulls, windmill sails and structural geometry must stay authored. For each asset record Accepted / Incorrect material / Combined unsuitable / Skip / Requires separation, and copy the existing visual report. Do not change indices on a failed prediction.

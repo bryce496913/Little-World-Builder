@@ -139,7 +139,8 @@ private struct SceneLightingControl: View {
 
     private var architecturalLabel: String {
 #if DEBUG
-        return lighting.architecturalPreviewEnabled ? " · Architecture Preview" : ""
+        return (lighting.architecturalPreviewEnabled ? " · Architecture Preview" : "")
+            + (lighting.naturalPreviewEnabled ? " · Natural Preview" : "")
 #else
         return ""
 #endif
@@ -159,6 +160,14 @@ private struct SceneLightingControl: View {
             Toggle("Preview Architectural Illumination (Debug)", isOn: Binding(
                 get: { lighting.architecturalPreviewEnabled },
                 set: { lighting.setArchitecturalPreview($0) }))
+            Toggle("Preview Natural & Magical Illumination (Debug)", isOn: Binding(
+                get: { lighting.naturalPreviewEnabled },
+                set: { lighting.setNaturalPreview($0) }))
+            Button("Copy Natural & Magical Runtime Report (Debug)") {
+                if let report = try? worldManager.environmentalMaterials.naturalReport() {
+                    UIPasteboard.general.string = report
+                }
+            }
             Button("Copy Architectural Runtime Report (Debug)") {
                 if let report = try? worldManager.environmentalMaterials.architecturalReport() {
                     UIPasteboard.general.string = report

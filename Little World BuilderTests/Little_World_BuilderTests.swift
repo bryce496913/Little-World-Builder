@@ -3597,6 +3597,190 @@ extension Little_World_BuilderTests {
         owner.setArchitecturalPreview(false); owner.setArchitecturalPreview(true)
         XCTAssertEqual(owner.bindingCount, 0)
     }
+
+    func testNaturalCandidateContractsAreExactlySevenAndNeverProduction() throws {
+        let expected = ["boiling_magical_springs":2, "swampy_green_bubbling_water":1, "jellyfish":2,
+                        "large_mushroom":3, "mushrooms":1, "coral":1, "volcano_island":2]
+        let candidates = EnvironmentalMaterialConfiguration.naturalCandidates
+        XCTAssertEqual(Dictionary(uniqueKeysWithValues: candidates.map { ($0.assetID, $0.index) }), expected)
+        XCTAssertEqual(EnvironmentalMaterialConfiguration.debugCandidates.count, 16)
+        XCTAssertEqual(EnvironmentalMaterialConfiguration.architecturalCandidates.count, 9)
+        XCTAssertEqual(EnvironmentalMaterialConfiguration.registry.count, 5)
+        for candidate in candidates {
+            XCTAssertEqual(candidate.approval, .proposed); XCTAssertTrue(candidate.isNatural)
+            XCTAssertFalse(EnvironmentalMaterialConfiguration.registry.contains { $0.assetID == candidate.assetID })
+            let entry = try XCTUnwrap(try manifest().first { $0.id == candidate.assetID })
+            XCTAssertEqual(entry.fileName, candidate.filename)
+            let config = candidate.configuration(observedCount: 19)
+            XCTAssertEqual(config.materialCount, 19); XCTAssertEqual(config.approval, .proposed)
+            if case .baseColour = config.colour {} else { XCTFail("Use authored base tint for natural emission") }
+        }
+    }
+
+    @MainActor
+    func testNaturalProfilesUseSharedClockInterpolationAndRemainContinuousAtMidnight() throws {
+        let periods: [(EnvironmentalEmissionLevels, [Float])] = [
+            (.morning, [0.2, 0.1, 0.1, 0.1, 0.7]), (.day, [0.1, 0, 0, 0, 0.6]),
+            (.evening, [0.55, 0.45, 0.5, 0.4, 0.85]), (.night, [1, 1, 1, 0.8, 1])]
+        let roles: [EnvironmentalMaterialRole] = [.magicalWater, .bioluminescence, .magicalMushroom, .fluorescentCoral, .lava]
+        for (levels, expected) in periods {
+            XCTAssertEqual(roles.map { levels.value(for: $0) }, expected)
+        }
+        let mixed = EnvironmentalEmissionLevels.day.interpolated(to: .night, fraction: 0.5)
+        XCTAssertEqual(mixed.value(for: .magicalWater), 0.55, accuracy: 0.00001)
+        XCTAssertEqual(mixed.window, 0.5)
+        let calendar = lightingCalendar()
+        let before = SceneLightingProfile.automatic(at: lightingDate(hour: 23, minute: 59), calendar: calendar)
+        let after = SceneLightingProfile.automatic(at: lightingDate(hour: 0, minute: 1), calendar: calendar)
+        for role in roles { XCTAssertEqual(before.emission.value(for: role), after.emission.value(for: role), accuracy: 0.01) }
+        var now = lightingDate(hour: 7)
+        let lighting = SceneLightingController(now: { now }, calendar: { calendar })
+        lighting.beginSession(); lighting.apply(.manual(.evening))
+        let held = lighting.resolvedProfile?.emission
+        now = lightingDate(hour: 12); lighting.refreshFromClock()
+        XCTAssertEqual(lighting.resolvedProfile?.emission, held)
+        lighting.apply(.automatic)
+        XCTAssertEqual(lighting.resolvedProfile?.emission, SceneLightingProfile.automatic(at: now, calendar: calendar).emission)
+        lighting.endSession()
+    }
+
+    @MainActor
+    func testNaturalPreviewPreservesPropertiesAndInspectorPrecedenceForAllSeven() throws {
+        for candidate in EnvironmentalMaterialConfiguration.naturalCandidates {
+            let (manager, _, source, id, placed) = try architectureFixture(candidate.assetID)
+            let owner = manager.environmentalMaterials, index = candidate.index
+            owner.apply(.night); owner.setNaturalPreview(true)
+            let slot = try XCTUnwrap(RuntimeMaterialDiagnostics.slots(in: placed).first { $0.index == index })
+            let probe = RuntimeMaterialProbe()
+            try probe.preview(RuntimeMaterialSelector(slot), instanceID: id, manager: manager)
+            owner.apply(.evening)
+            XCTAssertEqual((placed.model?.materials[index] as? PhysicallyBasedMaterial)?.emissiveIntensity, 2)
+            probe.reset()
+            for _ in 0..<3 {
+                for levels in [EnvironmentalEmissionLevels.morning, .day, .evening, .night] {
+                    owner.apply(levels)
+                    let material = try XCTUnwrap(placed.model?.materials[index] as? PhysicallyBasedMaterial)
+                    let strength = levels.value(for: try XCTUnwrap(candidate.naturalRole))
+                    XCTAssertEqual(material.emissiveIntensity, strength > 0 ? strength * (candidate.maximumOverride ?? 0) : 0.4, accuracy: 0.00001)
+                    XCTAssertEqual(material.baseColor.tint, .brown); XCTAssertEqual(material.roughness.scale, 0.62)
+                    XCTAssertEqual(material.metallic.scale, 0.31)
+                    if case .transparent(let opacity) = material.blending { XCTAssertEqual(opacity.scale, 0.16) }
+                    else { XCTFail("Transparency lost") }
+                    XCTAssertEqual((source.model?.materials[index] as? PhysicallyBasedMaterial)?.emissiveIntensity, 0.4)
+                }
+            }
+            let assignments = owner.assignmentCount; owner.apply(.night); XCTAssertEqual(owner.assignmentCount, assignments)
+            XCTAssertEqual(owner.architecturalObservations[id]?.batch, "natural")
+            XCTAssertEqual(try JSONDecoder().decode([ArchitecturalMaterialObservation].self, from: Data(owner.naturalReport().utf8)).count, 1)
+            XCTAssertEqual(try JSONDecoder().decode([ArchitecturalMaterialObservation].self, from: Data(owner.architecturalReport().utf8)).count, 0)
+            owner.apply(nil); XCTAssertEqual((placed.model?.materials[index] as? PhysicallyBasedMaterial)?.emissiveIntensity, 0.4)
+            owner.apply(.night); owner.setNaturalPreview(false)
+            XCTAssertEqual((placed.model?.materials[index] as? PhysicallyBasedMaterial)?.emissiveIntensity, 0.4)
+            XCTAssertEqual(owner.bindingCount, 0)
+        }
+    }
+
+    @MainActor
+    func testNaturalAndArchitecturalTogglesAndRejectionsAreIndependent() throws {
+        let (manager, _, source, _, cabin) = try architectureFixture("log_cabin")
+        let owner = manager.environmentalMaterials
+        let entry = try XCTUnwrap(try manifest().first { $0.id == "jellyfish" })
+        let model = Model(entry: entry, assetURL: URL(fileURLWithPath: "/fixture/" + entry.fileName))
+        model.modelEntity = source
+        let jelly = source.clone(recursive: true); try XCTUnwrap(manager.buildRoot).addChild(jelly)
+        let id = UUID(); manager.register(jelly, model: model, instanceID: id)
+        owner.apply(.night); owner.setArchitecturalPreview(true); owner.setNaturalPreview(true)
+        XCTAssertEqual((cabin.model?.materials[5] as? PhysicallyBasedMaterial)?.emissiveIntensity, 1.8)
+        XCTAssertEqual((jelly.model?.materials[2] as? PhysicallyBasedMaterial)?.emissiveIntensity, 0.8)
+        owner.setArchitecturalPreview(false)
+        XCTAssertEqual((jelly.model?.materials[2] as? PhysicallyBasedMaterial)?.emissiveIntensity, 0.8)
+        owner.setArchitecturalPreview(true); owner.setNaturalPreview(false)
+        XCTAssertEqual((cabin.model?.materials[5] as? PhysicallyBasedMaterial)?.emissiveIntensity, 1.8)
+        owner.setNaturalPreview(true); owner.rejectArchitectural(id)
+        XCTAssertEqual((jelly.model?.materials[2] as? PhysicallyBasedMaterial)?.emissiveIntensity, 0.4)
+        XCTAssertEqual((cabin.model?.materials[5] as? PhysicallyBasedMaterial)?.emissiveIntensity, 1.8)
+        owner.removeAll(); XCTAssertTrue(owner.naturalPreviewEnabled); XCTAssertTrue(owner.architecturalPreviewEnabled)
+        owner.endSession(); XCTAssertFalse(owner.naturalPreviewEnabled); XCTAssertFalse(owner.architecturalPreviewEnabled)
+    }
+
+    @MainActor
+    func testNaturalCandidatesRejectPackagesAndMissingIndicesWithoutTryingAlternates() throws {
+        for candidate in EnvironmentalMaterialConfiguration.naturalCandidates {
+            let badOwner = EnvironmentalMaterialController(verify: { _, _ in false })
+            let (manager, _, _, id, entity) = try architectureFixture(candidate.assetID, owner: badOwner)
+            badOwner.setNaturalPreview(true)
+            XCTAssertEqual(badOwner.architecturalObservations[id]?.reason, "Package identity mismatch")
+            XCTAssertEqual(badOwner.bindingCount, 0); XCTAssertTrue(manager.entity(for: id) === entity)
+            let (short, _, _, shortID, shortEntity) = try architectureFixture(candidate.assetID, count: candidate.index)
+            short.environmentalMaterials.setNaturalPreview(true)
+            XCTAssertEqual(short.environmentalMaterials.architecturalObservations[shortID]?.reason, "Proposed index unavailable; no fallback")
+            XCTAssertTrue(short.entity(for: shortID) === shortEntity)
+        }
+    }
+
+    @MainActor
+    func testShippedNaturalCandidatesUseRealPackageGateOnPlacedAndRestoredClones() async throws {
+        for candidate in EnvironmentalMaterialConfiguration.naturalCandidates {
+            let entry = try XCTUnwrap(try manifest().first { $0.id == candidate.assetID })
+            let model = Model(entry: entry, assetURL: root.appendingPathComponent("App Ready USDZ/\(entry.fileName)"))
+            let loaded = expectation(description: candidate.assetID)
+            model.asyncLoadModelEntity { ok, error in XCTAssertTrue(ok, String(describing: error)); loaded.fulfill() }
+            await fulfillment(of: [loaded], timeout: 30)
+            let source = try XCTUnwrap(model.modelEntity)
+            let manager = WorldManager(), anchor = AnchorEntity(world: .zero), buildRoot = Entity()
+            anchor.addChild(buildRoot); manager.activate(anchor: anchor, buildRoot: buildRoot)
+            let owner = manager.environmentalMaterials; owner.beginSession(); owner.apply(.night); owner.setNaturalPreview(true)
+            let placed = try XCTUnwrap(model.makePlacementEntity(using: .identity)); buildRoot.addChild(placed)
+            let id = UUID(); manager.register(placed, model: model, instanceID: id)
+            let observation = try XCTUnwrap(owner.architecturalObservations[id])
+            XCTAssertTrue(observation.packageMatched)
+            // Numeric packing is still a proposal. A missing slot must be reported and left unmodified.
+            if observation.automaticPreviewApplied {
+                XCTAssertEqual(observation.materialCount, placed.model?.materials.count)
+                let saved = try XCTUnwrap(ScenePersistenceHelper.makeWorld(from: manager)?.placedAssets.first)
+                owner.removeAll()
+                let restored = source.clone(recursive: true); buildRoot.addChild(restored)
+                XCTAssertTrue(SavedPlacedAssetRestorer.apply(saved, to: restored, under: buildRoot))
+                manager.register(restored, model: model, instanceID: saved.id)
+                XCTAssertEqual(restored.transform.matrix, placed.transform.matrix)
+                XCTAssertEqual(owner.architecturalObservations[id]?.automaticPreviewApplied, true)
+            } else {
+                XCTAssertEqual(observation.status, "rejected"); XCTAssertNotNil(observation.reason)
+                XCTAssertEqual(owner.bindingCount, 0)
+            }
+            owner.endSession()
+        }
+    }
+
+    @MainActor
+    func testNaturalPauseRestoreAndSessionResetKeepTransformsAndClockIndependent() throws {
+        let (manager, model, source, id, placed) = try architectureFixture("jellyfish")
+        let owner = manager.environmentalMaterials
+        let lighting = SceneLightingController(); lighting.beginSession(); lighting.bindMaterials(to: owner)
+        lighting.apply(.manual(.night)); lighting.setNaturalPreview(true)
+        let animation = FromToByAnimation<Transform>(from: .identity, to: Transform(translation: [0.1, 0, 0]), duration: 2, bindTarget: .transform)
+        let clip = try AnimationResource.generate(with: animation)
+        XCTAssertTrue(manager.startAnimations(on: placed, animations: [clip]))
+        manager.setSceneAnimationsPaused(true)
+        let handle = try XCTUnwrap(manager.animationControllers[id]?.first); handle.time = 0.7
+        placed.position = [0.1, -0.2, 0.3]; placed.scale = [0.8, 0.8, 0.8]
+        let saved = try XCTUnwrap(ScenePersistenceHelper.makeWorld(from: manager)?.placedAssets.first)
+        for time in [SceneTimeOfDay.day, .evening, .night] {
+            lighting.apply(.manual(time)); XCTAssertTrue(handle.isPaused)
+            XCTAssertTrue(manager.animationControllers[id]?.first === handle); XCTAssertEqual(handle.time, 0.7, accuracy: 0.00001)
+        }
+        owner.removeAll(); XCTAssertTrue(owner.naturalPreviewEnabled)
+        let restored = source.clone(recursive: true); try XCTUnwrap(manager.buildRoot).addChild(restored)
+        XCTAssertTrue(SavedPlacedAssetRestorer.apply(saved, to: restored, under: try XCTUnwrap(manager.buildRoot)))
+        manager.register(restored, model: model, instanceID: id)
+        XCTAssertEqual(restored.transform.matrix, placed.transform.matrix)
+        XCTAssertEqual((restored.model?.materials[2] as? PhysicallyBasedMaterial)?.emissiveIntensity, 0.8)
+        XCTAssertTrue(manager.startAnimations(on: restored, animations: [clip]))
+        XCTAssertTrue(try XCTUnwrap(manager.animationControllers[id]?.first).isPaused)
+        owner.remove(id); XCTAssertNil(owner.architecturalObservations[id])
+        lighting.endSession(); XCTAssertFalse(lighting.naturalPreviewEnabled); XCTAssertFalse(owner.naturalPreviewEnabled)
+        XCTAssertEqual(owner.bindingCount, 0); XCTAssertTrue(owner.architecturalObservations.isEmpty)
+    }
 #endif
 
 }

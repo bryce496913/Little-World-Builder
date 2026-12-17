@@ -341,6 +341,12 @@ final class SceneLightingController: ObservableObject {
     @Published private(set) var configuration: Configuration = .default
     @Published private(set) var resolvedProfile: SceneLightingProfile?
 #if DEBUG
+    @Published private(set) var naturalPreviewEnabled = false
+    func setNaturalPreview(_ enabled: Bool) {
+        guard isSessionActive else { return }
+        naturalPreviewEnabled = enabled
+        materialOwner?.setNaturalPreview(enabled)
+    }
     @Published private(set) var architecturalPreviewEnabled = false
     func setArchitecturalPreview(_ enabled: Bool) {
         guard isSessionActive else { return }
@@ -376,6 +382,7 @@ final class SceneLightingController: ObservableObject {
         materialOwner = owner
 #if DEBUG
         owner.setArchitecturalPreview(architecturalPreviewEnabled)
+        owner.setNaturalPreview(naturalPreviewEnabled)
 #endif
         refreshFromClock()
     }
@@ -434,6 +441,7 @@ final class SceneLightingController: ObservableObject {
         configuration = .default; resolvedProfile = nil
 #if DEBUG
         architecturalPreviewEnabled = false
+        naturalPreviewEnabled = false
 #endif
     }
 
@@ -486,14 +494,45 @@ final class SceneLightingController: ObservableObject {
 }
 
 // Production configuration: only the five Root slots verified by Bryce on 2026-12-16.
-enum EnvironmentalMaterialRole: CaseIterable, Hashable { case window, flame, innerFire, sparks, searchlight }
+enum EnvironmentalMaterialRole: CaseIterable, Hashable {
+    case window, flame, innerFire, sparks, searchlight
+#if DEBUG
+    case magicalWater, bioluminescence, magicalMushroom, fluorescentCoral, lava
+#endif
+}
+
+#if DEBUG
+struct NaturalEmissionLevels: Equatable {
+    let water: Float, creature: Float, mushroom: Float, coral: Float, lava: Float
+    static let morning = Self(water: 0.20, creature: 0.10, mushroom: 0.10, coral: 0.10, lava: 0.70)
+    static let day = Self(water: 0.10, creature: 0, mushroom: 0, coral: 0, lava: 0.60)
+    static let evening = Self(water: 0.55, creature: 0.45, mushroom: 0.50, coral: 0.40, lava: 0.85)
+    static let night = Self(water: 1, creature: 1, mushroom: 1, coral: 0.80, lava: 1)
+    func interpolated(to b: Self, fraction t: Float) -> Self {
+        func mix(_ a: Float, _ b: Float) -> Float { a + (b - a) * t }
+        return .init(water: mix(water, b.water), creature: mix(creature, b.creature),
+                     mushroom: mix(mushroom, b.mushroom), coral: mix(coral, b.coral), lava: mix(lava, b.lava))
+    }
+}
+#endif
 
 struct EnvironmentalEmissionLevels: Equatable {
     let window: Float, flame: Float, innerFire: Float, sparks: Float, searchlight: Float
+#if DEBUG
+    var natural: NaturalEmissionLevels = .day
+    private func withNatural(_ value: NaturalEmissionLevels) -> Self {
+        var result = self; result.natural = value; return result
+    }
+    static let morning = Self(window: 0.15, flame: 0.45, innerFire: 0.55, sparks: 0.35, searchlight: 0.15).withNatural(.morning)
+    static let day = Self(window: 0, flame: 0.30, innerFire: 0.40, sparks: 0.20, searchlight: 0).withNatural(.day)
+    static let evening = Self(window: 0.65, flame: 0.80, innerFire: 0.90, sparks: 0.65, searchlight: 0.65).withNatural(.evening)
+    static let night = Self(window: 1, flame: 1, innerFire: 1, sparks: 1, searchlight: 1).withNatural(.night)
+#else
     static let morning = Self(window: 0.15, flame: 0.45, innerFire: 0.55, sparks: 0.35, searchlight: 0.15)
     static let day = Self(window: 0, flame: 0.30, innerFire: 0.40, sparks: 0.20, searchlight: 0)
     static let evening = Self(window: 0.65, flame: 0.80, innerFire: 0.90, sparks: 0.65, searchlight: 0.65)
     static let night = Self(window: 1, flame: 1, innerFire: 1, sparks: 1, searchlight: 1)
+#endif
     func value(for role: EnvironmentalMaterialRole) -> Float {
         switch role {
         case .window: return window
@@ -501,12 +540,24 @@ struct EnvironmentalEmissionLevels: Equatable {
         case .innerFire: return innerFire
         case .sparks: return sparks
         case .searchlight: return searchlight
+#if DEBUG
+        case .magicalWater: return natural.water
+        case .bioluminescence: return natural.creature
+        case .magicalMushroom: return natural.mushroom
+        case .fluorescentCoral: return natural.coral
+        case .lava: return natural.lava
+#endif
         }
     }
     func interpolated(to b: Self, fraction t: Float) -> Self {
         func mix(_ a: Float, _ b: Float) -> Float { a + (b - a) * t }
-        return .init(window: mix(window, b.window), flame: mix(flame, b.flame),
+        let result = Self(window: mix(window, b.window), flame: mix(flame, b.flame),
                      innerFire: mix(innerFire, b.innerFire), sparks: mix(sparks, b.sparks), searchlight: mix(searchlight, b.searchlight))
+#if DEBUG
+        return result.withNatural(natural.interpolated(to: b.natural, fraction: t))
+#else
+        return result
+#endif
     }
 }
 
@@ -514,7 +565,12 @@ struct EnvironmentalMaterialConfiguration {
     enum Selector: Equatable { case root }
     enum SupportedType: Equatable { case physicallyBased }
     enum Response: Equatable { case replaceWhenPositive, authoredPlusBoost }
-    enum Colour { case authored, fixed(SIMD3<Float>) }
+    enum Colour {
+        case authored, fixed(SIMD3<Float>)
+#if DEBUG
+        case baseColour
+#endif
+    }
     let assetID: String
     let selector: Selector = .root
     let supportedType: SupportedType = .physicallyBased
@@ -554,6 +610,9 @@ struct EnvironmentalMaterialConfiguration {
         if case .fixed(let rgb) = colour {
             result.emissiveColor = .init(color: UIColor(red: CGFloat(rgb.x), green: CGFloat(rgb.y), blue: CGFloat(rgb.z), alpha: 1))
         }
+#if DEBUG
+        if case .baseColour = colour { result.emissiveColor = .init(color: original.baseColor.tint) }
+#endif
         let amount = min(1, strength) * maximum
         switch response {
         case .replaceWhenPositive: result.emissiveIntensity = amount
@@ -571,10 +630,14 @@ extension EnvironmentalMaterialConfiguration {
         let index: Int
         let approval: Approval = .proposed
         let lantern: Bool
+        var naturalRole: EnvironmentalMaterialRole? = nil
+        var maximumOverride: Float? = nil
+        var isNatural: Bool { naturalRole != nil }
         func configuration(observedCount: Int) -> EnvironmentalMaterialConfiguration {
             .init(assetID: assetID, index: index, materialCount: observedCount, sha256: sha256,
-                  role: .window, colour: .fixed(lantern ? [1, 0.72, 0.36] : [1, 0.82, 0.55]),
-                  response: .replaceWhenPositive, maximum: lantern ? 2 : 1.8, approval: .proposed)
+                  role: naturalRole ?? .window,
+                  colour: isNatural ? .baseColour : .fixed(lantern ? [1, 0.72, 0.36] : [1, 0.82, 0.55]),
+                  response: .replaceWhenPositive, maximum: maximumOverride ?? (lantern ? 2 : 1.8), approval: .proposed)
         }
     }
     static let architecturalCandidates: [ArchitecturalCandidate] = [
@@ -588,6 +651,17 @@ extension EnvironmentalMaterialConfiguration {
         .init(assetID: "fishing_boat", filename: "fishingboat.usdz", sha256: "fcb34094f72176b0a99c90b09be450ab4358a0e5f5c1f58e11fe8e4967ab491c", index: 5, lantern: false),
         .init(assetID: "pirate_ship", filename: "pirate_ship.usdz", sha256: "6eedca6c6b3fdf2f40c305fe95d83f78ba3eddf1de744dac69dd1529ddbd0f13", index: 6, lantern: false),
     ]
+    static let naturalCandidates: [ArchitecturalCandidate] = [
+        .init(assetID: "boiling_magical_springs", filename: "boiling_magical_springs.usdz", sha256: "3b6d162a1c79280de520bffccb57dedde7bb5f9f6d2bacabb760685d22eb9fe7", index: 2, lantern: false, naturalRole: .magicalWater, maximumOverride: 0.8),
+        .init(assetID: "swampy_green_bubbling_water", filename: "swampy_green_bubbling_water.usdz", sha256: "5761edac91273cba25a7d2e7b5664601b233f92a4f37df94edf9de99cea8aaca", index: 1, lantern: false, naturalRole: .magicalWater, maximumOverride: 0.8),
+        .init(assetID: "jellyfish", filename: "jelly_fish.usdz", sha256: "78144ee59b2db2ee04316cd257b146db5d234a092fb61c8f2ca2687f5b05c8fa", index: 2, lantern: false, naturalRole: .bioluminescence, maximumOverride: 0.8),
+        .init(assetID: "large_mushroom", filename: "large_mushroom.usdz", sha256: "5017f2c587d54b18b4566171c7b3f811c4997e413bf1b0100acd1368997e6424", index: 3, lantern: false, naturalRole: .magicalMushroom, maximumOverride: 0.8),
+        .init(assetID: "mushrooms", filename: "mushrooms.usdz", sha256: "03f30998a135240b2a03669e96a4d02f40378f11acc3f57af283f463767b7a42", index: 1, lantern: false, naturalRole: .magicalMushroom, maximumOverride: 0.8),
+        .init(assetID: "coral", filename: "coral.usdz", sha256: "5165fd93301dbb72b2986d2c8f7fdf6134a46242aa5a588611e8e140d93592d0", index: 1, lantern: false, naturalRole: .fluorescentCoral, maximumOverride: 0.6),
+        .init(assetID: "volcano_island", filename: "volcano_island.usdz", sha256: "21bb0b39c4e22f0abb5a45ee64fdae875cff8fc470c5d734079e4b270f26cc3e", index: 2, lantern: false, naturalRole: .lava, maximumOverride: 1.2),
+    ]
+    static let debugCandidates: [ArchitecturalCandidate] = architecturalCandidates + naturalCandidates
+
 }
 
 /// Observed layout and application result only; a successful write is not visual approval.
@@ -603,6 +677,7 @@ struct ArchitecturalMaterialObservation: Codable, Equatable {
     var automaticPreviewApplied = false
     var status = "pending"
     var reason: String?
+    var batch = "architecture"
 }
 #endif
 
@@ -622,6 +697,7 @@ final class EnvironmentalMaterialController {
         var configuration: EnvironmentalMaterialConfiguration?
 #if DEBUG
         var architectural = false
+        var natural = false
 #endif
         var last: Appearance = .authored
 #if DEBUG
@@ -653,6 +729,7 @@ final class EnvironmentalMaterialController {
     // Weak registration metadata only, not a second authored material cache.
     private var candidateRegistrations: [UUID: CandidateRegistration] = [:]
     private(set) var architecturalPreviewEnabled = false
+    private(set) var naturalPreviewEnabled = false
     private(set) var architecturalObservations: [UUID: ArchitecturalMaterialObservation] = [:]
     private var rejectedArchitecturalAssets: Set<String> = []
 #endif
@@ -675,6 +752,7 @@ final class EnvironmentalMaterialController {
         removeAll(); levels = nil
 #if DEBUG
         architecturalPreviewEnabled = false
+        naturalPreviewEnabled = false
         rejectedArchitecturalAssets.removeAll()
 #endif
     }
@@ -694,9 +772,9 @@ final class EnvironmentalMaterialController {
               identity.instanceID == instanceID, identity.catalogAssetID == assetID else { return }
 #if DEBUG
         defer {
-            if EnvironmentalMaterialConfiguration.architecturalCandidates.contains(where: { $0.assetID == assetID }) {
+            if EnvironmentalMaterialConfiguration.debugCandidates.contains(where: { $0.assetID == assetID }) {
                 candidateRegistrations[instanceID] = CandidateRegistration(root: root, assetID: assetID, url: url)
-                if architecturalPreviewEnabled { bindArchitectural(instanceID) }
+                if candidateEnabled(assetID) { bindArchitectural(instanceID) }
             }
         }
 #endif
@@ -751,7 +829,7 @@ final class EnvironmentalMaterialController {
             update(record)
 #if DEBUG
             if architecturalObservations[id] != nil {
-                architecturalObservations[id]?.automaticPreviewApplied = architecturalPreviewEnabled && levels != nil && record.slots.contains { $0.architectural }
+                architecturalObservations[id]?.automaticPreviewApplied = candidateEnabled(architecturalObservations[id]?.assetID ?? "") && levels != nil && record.slots.contains { $0.architectural }
             }
             if levels == nil {
                 record.slots.removeAll { $0.configuration == nil }
@@ -839,24 +917,39 @@ final class EnvironmentalMaterialController {
     }
 
 #if DEBUG
+    private func candidateEnabled(_ assetID: String) -> Bool {
+        guard let candidate = EnvironmentalMaterialConfiguration.debugCandidates.first(where: { $0.assetID == assetID }) else { return false }
+        return candidate.isNatural ? naturalPreviewEnabled : architecturalPreviewEnabled
+    }
+
     func setArchitecturalPreview(_ enabled: Bool) {
         guard isSessionActive else { return }
         architecturalPreviewEnabled = enabled
+        refreshCandidatePreview(enabled, natural: false)
+    }
+
+    func setNaturalPreview(_ enabled: Bool) {
+        guard isSessionActive else { return }
+        naturalPreviewEnabled = enabled
+        refreshCandidatePreview(enabled, natural: true)
+    }
+
+    private func refreshCandidatePreview(_ enabled: Bool, natural: Bool) {
         if enabled {
             for id in Array(candidateRegistrations.keys) { bindArchitectural(id) }
         } else {
-            for (id, record) in Array(instances) { removeArchitecturalSlots(record, id: id) }
-            for id in Array(architecturalObservations.keys) {
+            for (id, record) in Array(instances) { removeArchitecturalSlots(record, id: id, natural: natural) }
+            for id in Array(architecturalObservations.keys) where (architecturalObservations[id]?.batch == "natural") == natural {
                 architecturalObservations[id]?.automaticPreviewApplied = false
             }
         }
     }
 
-    private func removeArchitecturalSlots(_ record: Instance, id: UUID) {
-        let candidates = record.slots.filter { $0.architectural }
+    private func removeArchitecturalSlots(_ record: Instance, id: UUID, natural: Bool? = nil) {
+        let candidates = record.slots.filter { slot in slot.architectural && (natural.map { slot.natural == $0 } ?? true) }
         for slot in candidates { slot.preview = nil; slot.configuration = nil }
         update(record) // Restore only candidates; production slots keep the active profile.
-        record.slots.removeAll { $0.architectural }
+        record.slots.removeAll { slot in slot.architectural && (natural.map { slot.natural == $0 } ?? true) }
         if record.slots.isEmpty { instances.removeValue(forKey: id) }
     }
 
@@ -877,10 +970,12 @@ final class EnvironmentalMaterialController {
               let parent = registration.parent, root.parent === parent,
               let identity = root.components[LocalModelComponent.self], identity.instanceID == id,
               identity.catalogAssetID == registration.assetID else { remove(id); return }
-        guard let candidate = EnvironmentalMaterialConfiguration.architecturalCandidates.first(where: { $0.assetID == registration.assetID }) else { return }
+        guard let candidate = EnvironmentalMaterialConfiguration.debugCandidates.first(where: { $0.assetID == registration.assetID }) else { return }
+        guard candidateEnabled(candidate.assetID) else { return }
         if instances[id]?.slots.contains(where: { $0.architectural }) == true { return }
         var observation = ArchitecturalMaterialObservation(assetID: candidate.assetID, instanceID: id,
             materialIndex: candidate.index, packageSHA256: candidate.sha256)
+        observation.batch = candidate.isNatural ? "natural" : "architecture"
         defer { architecturalObservations[id] = observation }
         guard !rejectedArchitecturalAssets.contains(candidate.assetID) else {
             observation.status = "rejected"; observation.reason = "Tester rejected this candidate for this session"; return
@@ -908,11 +1003,11 @@ final class EnvironmentalMaterialController {
                 observation.status = "rejected"; observation.reason = "Observed layout changed"; return
             }
             // An explicit inspector override may already own this slot. Reuse its genuine baseline.
-            existing.configuration = config; existing.architectural = true
+            existing.configuration = config; existing.architectural = true; existing.natural = candidate.isNatural
         } else {
             let slot = Slot(renderer: root, index: candidate.index, count: model.materials.count,
                             original: material, configuration: config)
-            slot.architectural = true; record.slots.append(slot)
+            slot.architectural = true; slot.natural = candidate.isNatural; record.slots.append(slot)
         }
         instances[id] = record; update(record)
         observation.automaticPreviewApplied = levels != nil
@@ -920,7 +1015,12 @@ final class EnvironmentalMaterialController {
 
     func architecturalReport() throws -> String {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return String(decoding: try encoder.encode(architecturalObservations.values.sorted { $0.instanceID.uuidString < $1.instanceID.uuidString }), as: UTF8.self)
+        return String(decoding: try encoder.encode(architecturalObservations.values.filter { $0.batch == "architecture" }.sorted { $0.instanceID.uuidString < $1.instanceID.uuidString }), as: UTF8.self)
+    }
+
+    func naturalReport() throws -> String {
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return String(decoding: try encoder.encode(architecturalObservations.values.filter { $0.batch == "natural" }.sorted { $0.instanceID.uuidString < $1.instanceID.uuidString }), as: UTF8.self)
     }
 
     func beginPreview(root: Entity, renderer: Entity, index: Int, instanceID: UUID) throws -> UUID {
@@ -1062,6 +1162,7 @@ struct RuntimeMaterialFinding: Codable, Equatable {
     var animationFunctional: String
     var phase: String
     var architecturalObservation: ArchitecturalMaterialObservation? = nil
+    var naturalObservation: ArchitecturalMaterialObservation? = nil
     var visualDecision: String = "pending"
     var correctAfterRestoration: String = "Not checked"
 }

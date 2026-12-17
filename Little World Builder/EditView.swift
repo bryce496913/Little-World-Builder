@@ -163,7 +163,8 @@ private struct RuntimeMaterialInspector: View {
                 materialIndex: slot.index, materialType: slot.materialType,
                 previewSupported: slot.supportsEmissionPreview, visibleRegion: visibleRegion,
                 isolated: isolated, unrelatedGeometry: unrelated, animationFunctional: animation, phase: phase,
-                architecturalObservation: worldManager.environmentalMaterials.architecturalObservations[instanceID],
+                architecturalObservation: worldManager.environmentalMaterials.architecturalObservations[instanceID].flatMap { $0.batch == "architecture" ? $0 : nil },
+                naturalObservation: worldManager.environmentalMaterials.architecturalObservations[instanceID].flatMap { $0.batch == "natural" ? $0 : nil },
                 visualDecision: visualDecision, correctAfterRestoration: restoredCorrect))
             if ["rejected", "skip", "requires separation"].contains(visualDecision) { worldManager.environmentalMaterials.rejectArchitectural(instanceID) }
             UIPasteboard.general.string = try sceneManager.materialReports.json()

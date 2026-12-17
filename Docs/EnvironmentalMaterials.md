@@ -217,3 +217,11 @@ Production implementation is prepared for the five device-verified slots only. *
 ## Pass 072D.2A — guarded architectural investigation
 
 See [ArchitecturalIllumination.md](ArchitecturalIllumination.md) for the nine **Debug-only** automatic proposals, exact package checks, observed-layout contract, reporting and consolidated village checklist. The existing five verified production entries and profiles remain unchanged. The 072D.1 stop gate has now been extended by explicit user authorization for this Debug experiment; no new mapping is approved for Release. All nine physical-device results remain pending (Log Cabin index 5 alone was user-identified earlier). Natural/magical candidates are excluded. PR #77's mapping investigation was referenced without merging it.
+
+## Reported architectural acceptance — 072D.2A
+
+Bryce reports **18/18 architectural acceptance checks passed** and authorizes proceeding directly to 072D.2B. No per-step breakdown, exact tested commit, iPhone model, iOS version or runtime layout reports were supplied with that confirmation. Record this as consolidated user-reported device acceptance; do not individually sign off every item of the longer village checklist or invent array counts/selectors. Combined with the earlier 63 environmental-material checks, there are **81 reported successful checks**. These are not new Codex device runs or measured performance results.
+
+Architectural effects remain Debug-gated. Production promotion for **both architectural and natural/magical batches is deferred to 072D.3**, after the new batch is reviewed and complete selector contracts are recorded. Natural/magical device acceptance is pending.
+
+See [NaturalMagicalIllumination.md](NaturalMagicalIllumination.md) for the guarded seven-asset 072D.2B experiment. Proposed numeric indices are unchanged from the shortlist, no alternate index is selected automatically, and no new production mapping or audit classification is promoted.
