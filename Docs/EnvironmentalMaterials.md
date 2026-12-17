@@ -213,3 +213,7 @@ The exact tested commit, iPhone model and iOS version were not supplied. This co
 ## Decision and scope
 
 Production implementation is prepared for the five device-verified slots only. **The three production pilots are device-accepted via the consolidated report above. Mac compilation/XCTest remain unavailable on this Linux host.** No new Claude separation task is required for these slots. No lantern-only Lighthouse control, individual-window controls, extra effects, animation changes, assets, manifest changes, preferences or save-schema changes are included. Do not expand beyond these pilots until Bryce approves the resulting appearance.
+
+## Pass 072D.2A — guarded architectural investigation
+
+See [ArchitecturalIllumination.md](ArchitecturalIllumination.md) for the nine **Debug-only** automatic proposals, exact package checks, observed-layout contract, reporting and consolidated village checklist. The existing five verified production entries and profiles remain unchanged. The 072D.1 stop gate has now been extended by explicit user authorization for this Debug experiment; no new mapping is approved for Release. All nine physical-device results remain pending (Log Cabin index 5 alone was user-identified earlier). Natural/magical candidates are excluded. PR #77's mapping investigation was referenced without merging it.

@@ -340,6 +340,14 @@ final class SceneLightingController: ObservableObject {
 
     @Published private(set) var configuration: Configuration = .default
     @Published private(set) var resolvedProfile: SceneLightingProfile?
+#if DEBUG
+    @Published private(set) var architecturalPreviewEnabled = false
+    func setArchitecturalPreview(_ enabled: Bool) {
+        guard isSessionActive else { return }
+        architecturalPreviewEnabled = enabled
+        materialOwner?.setArchitecturalPreview(enabled)
+    }
+#endif
     private weak var worldAnchor: AnchorEntity?
     private weak var arView: ARView?
     private weak var materialOwner: EnvironmentalMaterialController?
@@ -366,6 +374,9 @@ final class SceneLightingController: ObservableObject {
         if materialOwner !== owner { materialOwner?.endSession() }
         owner.beginSession()
         materialOwner = owner
+#if DEBUG
+        owner.setArchitecturalPreview(architecturalPreviewEnabled)
+#endif
         refreshFromClock()
     }
 
@@ -421,6 +432,9 @@ final class SceneLightingController: ObservableObject {
         restoreEnvironment()
         arView = nil; originalEnvironmentIntensity = nil; worldAnchor = nil
         configuration = .default; resolvedProfile = nil
+#if DEBUG
+        architecturalPreviewEnabled = false
+#endif
     }
 
     private func startClock() {
@@ -512,6 +526,9 @@ struct EnvironmentalMaterialConfiguration {
     let response: Response
     /// Replacement maximum, or maximum *additional* intensity for authoredPlusBoost.
     let maximum: Float
+#if DEBUG
+    var approval: Approval = .verifiedProduction
+#endif
 
     static let registry: [Self] = [
         .init(assetID: "small_cottage", index: 4, materialCount: 5,
@@ -546,6 +563,49 @@ struct EnvironmentalMaterialConfiguration {
     }
 }
 
+#if DEBUG
+extension EnvironmentalMaterialConfiguration {
+    enum Approval: String, Codable { case verifiedProduction, proposed, rejected }
+    struct ArchitecturalCandidate {
+        let assetID: String, filename: String, sha256: String
+        let index: Int
+        let approval: Approval = .proposed
+        let lantern: Bool
+        func configuration(observedCount: Int) -> EnvironmentalMaterialConfiguration {
+            .init(assetID: assetID, index: index, materialCount: observedCount, sha256: sha256,
+                  role: .window, colour: .fixed(lantern ? [1, 0.72, 0.36] : [1, 0.82, 0.55]),
+                  response: .replaceWhenPositive, maximum: lantern ? 2 : 1.8, approval: .proposed)
+        }
+    }
+    static let architecturalCandidates: [ArchitecturalCandidate] = [
+        .init(assetID: "log_cabin", filename: "log_cabin.usdz", sha256: "9c3f7ca8f7c8e120e0e38eac60e29cfc8beb246561b12adf091d274a86fe4772", index: 5, lantern: false),
+        .init(assetID: "beach_hut", filename: "beach_hut.usdz", sha256: "68f423bf5b08e80b1c29d5cfd3c2c5cc9e402bbc28e7d7171f9f0641c67d2555", index: 5, lantern: false),
+        .init(assetID: "fishing_shack", filename: "fishing_shack.usdz", sha256: "a9b6ef1a00d929498bc4d505d96736cb85ec4a691c4c02fd412832ca67c90f54", index: 5, lantern: false),
+        .init(assetID: "windmill", filename: "windmill.usdz", sha256: "21a28dd873c62793b13ea1f05b90320a1f05f9fb193b86dff150d33f3a32b207", index: 5, lantern: false),
+        .init(assetID: "dock", filename: "dock.usdz", sha256: "9753bfcc1be58e9728d921e0c3d57155572f94b2deb0f8ff7ea7d40e49a8b409", index: 3, lantern: true),
+        .init(assetID: "lighthouse", filename: "lighthouse.usdz", sha256: "fa0f87260659d1992bce982d4c1f616524797df725f4152a81e1c60a5bc8df11", index: 2, lantern: false),
+        .init(assetID: "watch_tower", filename: "watch_tower.usdz", sha256: "06006aae72ac5433b0a16ee76c94ea269fe2b16725e50919bd0407b5d2a0ae3a", index: 4, lantern: true),
+        .init(assetID: "fishing_boat", filename: "fishingboat.usdz", sha256: "fcb34094f72176b0a99c90b09be450ab4358a0e5f5c1f58e11fe8e4967ab491c", index: 5, lantern: false),
+        .init(assetID: "pirate_ship", filename: "pirate_ship.usdz", sha256: "6eedca6c6b3fdf2f40c305fe95d83f78ba3eddf1de744dac69dd1529ddbd0f13", index: 6, lantern: false),
+    ]
+}
+
+/// Observed layout and application result only; a successful write is not visual approval.
+struct ArchitecturalMaterialObservation: Codable, Equatable {
+    let assetID: String
+    let instanceID: UUID
+    let materialIndex: Int
+    var entityPath: [String] = []
+    var materialType: String?
+    var materialCount: Int?
+    let packageSHA256: String
+    var packageMatched = false
+    var automaticPreviewApplied = false
+    var status = "pending"
+    var reason: String?
+}
+#endif
+
 /// Material lifetime owner, driven only by SceneLightingController and world registration events.
 /// Like WorldManager, entry points are called by the builder's main-thread lifecycle.
 final class EnvironmentalMaterialController {
@@ -559,7 +619,10 @@ final class EnvironmentalMaterialController {
         weak var renderer: Entity?
         let index: Int, count: Int
         let original: PhysicallyBasedMaterial
-        let configuration: EnvironmentalMaterialConfiguration?
+        var configuration: EnvironmentalMaterialConfiguration?
+#if DEBUG
+        var architectural = false
+#endif
         var last: Appearance = .authored
 #if DEBUG
         var preview: UUID?
@@ -578,6 +641,21 @@ final class EnvironmentalMaterialController {
     }
     private var instances: [UUID: Instance] = [:]
     private(set) var isSessionActive = false
+#if DEBUG
+    private final class CandidateRegistration {
+        weak var root: Entity?
+        weak var parent: Entity?
+        let assetID: String, url: URL
+        init(root: Entity, assetID: String, url: URL) {
+            self.root = root; parent = root.parent; self.assetID = assetID; self.url = url
+        }
+    }
+    // Weak registration metadata only, not a second authored material cache.
+    private var candidateRegistrations: [UUID: CandidateRegistration] = [:]
+    private(set) var architecturalPreviewEnabled = false
+    private(set) var architecturalObservations: [UUID: ArchitecturalMaterialObservation] = [:]
+    private var rejectedArchitecturalAssets: Set<String> = []
+#endif
     private var packageChecks: [String: (URL, Int?, Date?, Bool)] = [:]
     private let verify: (URL, String) -> Bool
     private(set) var levels: EnvironmentalEmissionLevels?
@@ -595,10 +673,14 @@ final class EnvironmentalMaterialController {
     func endSession() {
         isSessionActive = false
         removeAll(); levels = nil
+#if DEBUG
+        architecturalPreviewEnabled = false
+        rejectedArchitecturalAssets.removeAll()
+#endif
     }
 
-    private func packageMatches(_ config: EnvironmentalMaterialConfiguration, url: URL) -> Bool {
-        guard url.lastPathComponent == config.assetID + ".usdz" else { return false }
+    private func packageMatches(_ config: EnvironmentalMaterialConfiguration, url: URL, filename: String? = nil) -> Bool {
+        guard url.lastPathComponent == (filename ?? config.assetID + ".usdz") else { return false }
         let metadata = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
         if let cached = packageChecks[config.assetID], cached.0 == url,
            cached.1 == metadata?.fileSize, cached.2 == metadata?.contentModificationDate { return cached.3 }
@@ -610,6 +692,14 @@ final class EnvironmentalMaterialController {
     func register(_ root: Entity, instanceID: UUID, assetID: String, url: URL) {
         guard isSessionActive, root.parent != nil, let identity = root.components[LocalModelComponent.self],
               identity.instanceID == instanceID, identity.catalogAssetID == assetID else { return }
+#if DEBUG
+        defer {
+            if EnvironmentalMaterialConfiguration.architecturalCandidates.contains(where: { $0.assetID == assetID }) {
+                candidateRegistrations[instanceID] = CandidateRegistration(root: root, assetID: assetID, url: url)
+                if architecturalPreviewEnabled { bindArchitectural(instanceID) }
+            }
+        }
+#endif
         if let existing = instances[instanceID], existing.root === root { return }
         remove(instanceID)
         let configs = EnvironmentalMaterialConfiguration.registry.filter { $0.assetID == assetID }
@@ -644,9 +734,25 @@ final class EnvironmentalMaterialController {
                 return component.materials.count == slot.count && component.materials.indices.contains(slot.index)
                     && component.materials[slot.index] is PhysicallyBasedMaterial
             }
-            guard valid else { remove(id); reject(id, "Runtime material layout changed; override disabled"); continue }
+            guard valid else {
+#if DEBUG
+                var observation = architecturalObservations[id]
+#endif
+                remove(id); reject(id, "Runtime material layout changed; override disabled")
+#if DEBUG
+                if observation != nil {
+                    observation?.status = "rejected"; observation?.reason = "Observed runtime material layout changed"
+                    observation?.automaticPreviewApplied = false
+                    architecturalObservations[id] = observation
+                }
+#endif
+                continue
+            }
             update(record)
 #if DEBUG
+            if architecturalObservations[id] != nil {
+                architecturalObservations[id]?.automaticPreviewApplied = architecturalPreviewEnabled && levels != nil && record.slots.contains { $0.architectural }
+            }
             if levels == nil {
                 record.slots.removeAll { $0.configuration == nil }
                 if record.slots.isEmpty { instances.removeValue(forKey: id) }
@@ -656,6 +762,10 @@ final class EnvironmentalMaterialController {
     }
 
     func remove(_ id: UUID) {
+#if DEBUG
+        candidateRegistrations.removeValue(forKey: id)
+        architecturalObservations.removeValue(forKey: id)
+#endif
         if let record = instances.removeValue(forKey: id) { restore(record) }
         rejections.removeValue(forKey: id)
     }
@@ -664,6 +774,9 @@ final class EnvironmentalMaterialController {
     func removeAll() {
         for record in instances.values { restore(record) }
         instances.removeAll(); rejections.removeAll()
+#if DEBUG
+        candidateRegistrations.removeAll(); architecturalObservations.removeAll()
+#endif
     }
 
     private func reject(_ id: UUID, _ reason: String) {
@@ -726,6 +839,90 @@ final class EnvironmentalMaterialController {
     }
 
 #if DEBUG
+    func setArchitecturalPreview(_ enabled: Bool) {
+        guard isSessionActive else { return }
+        architecturalPreviewEnabled = enabled
+        if enabled {
+            for id in Array(candidateRegistrations.keys) { bindArchitectural(id) }
+        } else {
+            for (id, record) in Array(instances) { removeArchitecturalSlots(record, id: id) }
+            for id in Array(architecturalObservations.keys) {
+                architecturalObservations[id]?.automaticPreviewApplied = false
+            }
+        }
+    }
+
+    private func removeArchitecturalSlots(_ record: Instance, id: UUID) {
+        let candidates = record.slots.filter { $0.architectural }
+        for slot in candidates { slot.preview = nil; slot.configuration = nil }
+        update(record) // Restore only candidates; production slots keep the active profile.
+        record.slots.removeAll { $0.architectural }
+        if record.slots.isEmpty { instances.removeValue(forKey: id) }
+    }
+
+    /// A visual mismatch rejects this candidate asset for the rest of the builder session.
+    func rejectArchitectural(_ id: UUID) {
+        guard let assetID = candidateRegistrations[id]?.assetID else { return }
+        rejectedArchitecturalAssets.insert(assetID)
+        for (otherID, registration) in candidateRegistrations where registration.assetID == assetID {
+            if let record = instances[otherID] { removeArchitecturalSlots(record, id: otherID) }
+            architecturalObservations[otherID]?.status = "rejected"
+            architecturalObservations[otherID]?.reason = "Tester rejected the visual region for this session"
+            architecturalObservations[otherID]?.automaticPreviewApplied = false
+        }
+    }
+
+    private func bindArchitectural(_ id: UUID) {
+        guard let registration = candidateRegistrations[id], let root = registration.root,
+              let parent = registration.parent, root.parent === parent,
+              let identity = root.components[LocalModelComponent.self], identity.instanceID == id,
+              identity.catalogAssetID == registration.assetID else { remove(id); return }
+        guard let candidate = EnvironmentalMaterialConfiguration.architecturalCandidates.first(where: { $0.assetID == registration.assetID }) else { return }
+        if instances[id]?.slots.contains(where: { $0.architectural }) == true { return }
+        var observation = ArchitecturalMaterialObservation(assetID: candidate.assetID, instanceID: id,
+            materialIndex: candidate.index, packageSHA256: candidate.sha256)
+        defer { architecturalObservations[id] = observation }
+        guard !rejectedArchitecturalAssets.contains(candidate.assetID) else {
+            observation.status = "rejected"; observation.reason = "Tester rejected this candidate for this session"; return
+        }
+        // This is only a package-checked Debug experiment; the observed count is not an approved layout.
+        let config = candidate.configuration(observedCount: root.components[ModelComponent.self]?.materials.count ?? 0)
+        guard packageMatches(config, url: registration.url, filename: candidate.filename) else {
+            observation.status = "rejected"; observation.reason = "Package identity mismatch"; return
+        }
+        observation.packageMatched = true
+        guard let model = root.components[ModelComponent.self] else {
+            observation.status = "rejected"; observation.reason = "Proposed root renderer missing"; return
+        }
+        observation.materialCount = model.materials.count
+        guard model.materials.indices.contains(candidate.index) else {
+            observation.status = "rejected"; observation.reason = "Proposed index unavailable; no fallback"; return
+        }
+        observation.materialType = String(reflecting: type(of: model.materials[candidate.index]))
+        guard let material = model.materials[candidate.index] as? PhysicallyBasedMaterial else {
+            observation.status = "rejected"; observation.reason = "Unsupported material type"; return
+        }
+        let record = instances[id] ?? Instance(root: root, slots: [])
+        if let existing = record.slots.first(where: { $0.renderer === root && $0.index == candidate.index }) {
+            guard existing.count == model.materials.count else {
+                observation.status = "rejected"; observation.reason = "Observed layout changed"; return
+            }
+            // An explicit inspector override may already own this slot. Reuse its genuine baseline.
+            existing.configuration = config; existing.architectural = true
+        } else {
+            let slot = Slot(renderer: root, index: candidate.index, count: model.materials.count,
+                            original: material, configuration: config)
+            slot.architectural = true; record.slots.append(slot)
+        }
+        instances[id] = record; update(record)
+        observation.automaticPreviewApplied = levels != nil
+    }
+
+    func architecturalReport() throws -> String {
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return String(decoding: try encoder.encode(architecturalObservations.values.sorted { $0.instanceID.uuidString < $1.instanceID.uuidString }), as: UTF8.self)
+    }
+
     func beginPreview(root: Entity, renderer: Entity, index: Int, instanceID: UUID) throws -> UUID {
         guard isSessionActive else { throw RuntimeMaterialProbeError.inactiveInstance }
         guard let model = renderer.components[ModelComponent.self], model.materials.indices.contains(index),
@@ -864,6 +1061,9 @@ struct RuntimeMaterialFinding: Codable, Equatable {
     var unrelatedGeometry: String
     var animationFunctional: String
     var phase: String
+    var architecturalObservation: ArchitecturalMaterialObservation? = nil
+    var visualDecision: String = "pending"
+    var correctAfterRestoration: String = "Not checked"
 }
 
 @MainActor
