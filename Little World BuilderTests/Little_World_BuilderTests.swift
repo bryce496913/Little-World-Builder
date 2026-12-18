@@ -3781,6 +3781,136 @@ extension Little_World_BuilderTests {
         lighting.endSession(); XCTAssertFalse(lighting.naturalPreviewEnabled); XCTAssertFalse(owner.naturalPreviewEnabled)
         XCTAssertEqual(owner.bindingCount, 0); XCTAssertTrue(owner.architecturalObservations.isEmpty)
     }
+
+    private func localLightSource(_ assetID: String, at position: SIMD3<Float>, in parent: Entity) -> (UUID, ModelEntity) {
+        let entity = ModelEntity(mesh: .generateBox(size: 0.1), materials: [PhysicallyBasedMaterial()])
+        entity.position = position; parent.addChild(entity)
+        let id = UUID(); entity.components.set(LocalModelComponent(instanceID: id, catalogAssetID: assetID, assetFileName: assetID + ".usdz"))
+        return (id, entity)
+    }
+
+    func testLocalizedLightBudgetRanksFrontThenDistanceAndDoesNotDuplicateEntities() throws {
+        let owner = LocalizedLightBindings(verify: { _, _ in true }), parent = Entity()
+        let (near, a) = localLightSource("campfire", at: [0, 0, -0.25], in: parent)
+        let (far, b) = localLightSource("dock", at: [0, 0, -0.7], in: parent)
+        let (behind, c) = localLightSource("watch_tower", at: [0, 0, 0.1], in: parent)
+        for (id, root, asset) in [(near, a, "campfire"), (far, b, "dock"), (behind, c, "watch_tower")] {
+            owner.register(root, instanceID: id, assetID: asset, url: URL(fileURLWithPath: "/fixture/\(asset).usdz"))
+        }
+        owner.apply(.night); owner.setEnabled(true); owner.setBudget(2)
+        owner.updateCamera(matrix_identity_float4x4, timestamp: 1)
+        XCTAssertEqual(owner.activeInstanceIDs, [near, far]); XCTAssertEqual(owner.activeCount, 2)
+        let first = try XCTUnwrap(a.children.compactMap { $0 as? PointLight }.first)
+        for sample in 2...5 { owner.updateCamera(matrix_identity_float4x4, timestamp: Double(sample)) }
+        XCTAssertTrue(a.children.compactMap { $0 as? PointLight }.first === first)
+        XCTAssertEqual(a.children.count, 1)
+        XCTAssertNotNil(first.components[NonSelectableComponent.self]); XCTAssertNil(first.components[CollisionComponent.self])
+        XCTAssertNil(first.components[LocalModelComponent.self])
+        owner.setBudget(100); XCTAssertEqual(owner.budget, 3); XCTAssertEqual(owner.activeCount, 3)
+        owner.setBudget(-1); XCTAssertEqual(owner.activeCount, 0)
+        owner.setBudget(1); XCTAssertEqual(owner.activeInstanceIDs, [near])
+        a.position.z = -3; owner.updateCamera(matrix_identity_float4x4, timestamp: 6)
+        XCTAssertEqual(owner.activeInstanceIDs, [far])
+        b.isEnabled = false; owner.updateCamera(matrix_identity_float4x4, timestamp: 7)
+        XCTAssertEqual(owner.activeInstanceIDs, [behind])
+        owner.removeAll(); XCTAssertEqual(owner.activeCount, 0); XCTAssertTrue(c.children.isEmpty)
+    }
+
+    func testLocalizedLightsUseProfilesAndFollowTransformsWithoutTouchingMaterials() throws {
+        let owner = LocalizedLightBindings(verify: { _, _ in true }), parent = Entity()
+        let (fireID, fire) = localLightSource("campfire", at: [0, 0, -0.5], in: parent)
+        let (dockID, dock) = localLightSource("dock", at: [0.2, 0, -0.5], in: parent)
+        owner.register(fire, instanceID: fireID, assetID: "campfire", url: URL(fileURLWithPath: "/campfire.usdz"))
+        owner.register(dock, instanceID: dockID, assetID: "dock", url: URL(fileURLWithPath: "/dock.usdz"))
+        owner.setEnabled(true); owner.updateCamera(matrix_identity_float4x4, timestamp: 0)
+        XCTAssertEqual(owner.activeCount, 0) // Default has no local lights.
+        owner.apply(.day); owner.updateCamera(matrix_identity_float4x4, timestamp: 1)
+        XCTAssertEqual(owner.activeInstanceIDs, [fireID])
+        XCTAssertEqual(try XCTUnwrap(fire.children.compactMap { $0 as? PointLight }.first).light.intensity, 27, accuracy: 0.0001)
+        owner.apply(.night); XCTAssertEqual(owner.activeCount, 2)
+        let light = try XCTUnwrap(dock.children.compactMap { $0 as? PointLight }.first)
+        XCTAssertEqual(light.light.intensity, 35); XCTAssertEqual(light.light.attenuationRadius, 0.3)
+        let origin = try XCTUnwrap(LocalizedLightBindings.configurations.first { $0.assetID == "dock" }).localPosition
+        dock.scale = [10, 10, 10]; dock.orientation = simd_quatf(angle: .pi / 3, axis: [0, 1, 0]); dock.position.y = 0.2
+        owner.updateCamera(matrix_identity_float4x4, timestamp: 2)
+        XCTAssertEqual(light.position(relativeTo: nil), dock.convert(position: origin, to: nil))
+        XCTAssertEqual(light.scale(relativeTo: nil).x, 1, accuracy: 0.0001)
+        XCTAssertEqual((dock.model?.materials[0] as? PhysicallyBasedMaterial)?.emissiveIntensity, 0)
+        owner.apply(nil); XCTAssertEqual(owner.activeCount, 0)
+        owner.apply(.night); XCTAssertEqual(owner.activeCount, 2)
+        owner.setEnabled(false); XCTAssertEqual(owner.activeCount, 0)
+        owner.endSession(); XCTAssertEqual(owner.registeredCount, 0); XCTAssertFalse(owner.enabled)
+    }
+
+    func testLocalizedLightsRejectPackagesAndBlockUnsynchronizedLighthouse() throws {
+        let parent = Entity(), rejected = LocalizedLightBindings(verify: { _, _ in false })
+        let (id, root) = localLightSource("campfire", at: [0, 0, -0.3], in: parent)
+        rejected.register(root, instanceID: id, assetID: "campfire", url: URL(fileURLWithPath: "/campfire.usdz"))
+        rejected.setEnabled(true); rejected.apply(.night); rejected.updateCamera(matrix_identity_float4x4, timestamp: 1)
+        XCTAssertEqual(rejected.activeCount, 0); XCTAssertTrue(try rejected.report().contains("Package identity mismatch"))
+        let bindings = LocalizedLightBindings(verify: { _, _ in true })
+        let (lighthouseID, lighthouse) = localLightSource("lighthouse", at: [0, 0, -0.3], in: parent)
+        bindings.register(lighthouse, instanceID: lighthouseID, assetID: "lighthouse", url: URL(fileURLWithPath: "/lighthouse.usdz"))
+        bindings.setEnabled(true); bindings.apply(.night); bindings.updateCamera(matrix_identity_float4x4, timestamp: 1)
+        XCTAssertEqual(bindings.activeCount, 0); XCTAssertTrue(lighthouse.children.isEmpty)
+        XCTAssertTrue(try bindings.report().contains("Spotlight disabled"))
+        bindings.remove(lighthouseID); XCTAssertEqual(bindings.registeredCount, 0)
+    }
+
+    @MainActor
+    func testLocalizedOwnerRegistrationRestoreAndPauseAreIndependentOfEmissionAndSaves() throws {
+        let entry = try XCTUnwrap(try manifest().first { $0.id == "campfire" })
+        let model = Model(entry: entry, assetURL: root.appendingPathComponent("App Ready USDZ/\(entry.fileName)"))
+        let manager = WorldManager(), anchor = AnchorEntity(world: .zero), buildRoot = Entity()
+        anchor.addChild(buildRoot); manager.activate(anchor: anchor, buildRoot: buildRoot)
+        let owner = manager.environmentalMaterials; owner.beginSession()
+        let source = ModelEntity(mesh: .generateBox(size: 0.1), materials: Array(repeating: PhysicallyBasedMaterial(), count: 12))
+        model.modelEntity = source
+        let placed = source.clone(recursive: true); placed.position.z = -0.4; buildRoot.addChild(placed)
+        let id = UUID(); manager.register(placed, model: model, instanceID: id)
+        let lighting = SceneLightingController(); lighting.beginSession(); lighting.bindMaterials(to: owner)
+        lighting.apply(.manual(.night)); lighting.setLocalizedPreview(true)
+        owner.localizedLights.updateCamera(matrix_identity_float4x4, timestamp: 1)
+        XCTAssertEqual(owner.localizedLights.activeCount, 1)
+        let saved = try XCTUnwrap(ScenePersistenceHelper.makeWorld(from: manager)?.placedAssets.first)
+        XCTAssertEqual(ScenePersistenceHelper.makeWorld(from: manager)?.placedAssets.count, 1)
+        let animation = FromToByAnimation<Transform>(from: .identity, to: Transform(translation: [0.1, 0, 0]), duration: 2, bindTarget: .transform)
+        let clip = try AnimationResource.generate(with: animation)
+        XCTAssertTrue(manager.startAnimations(on: placed, animations: [clip])); manager.setSceneAnimationsPaused(true)
+        let handle = try XCTUnwrap(manager.animationControllers[id]?.first); handle.time = 0.7
+        lighting.apply(.manual(.evening)); lighting.setLocalizedPreview(false); lighting.setLocalizedPreview(true)
+        XCTAssertTrue(handle.isPaused); XCTAssertEqual(handle.time, 0.7, accuracy: 0.0001)
+        XCTAssertEqual((placed.model?.materials[4] as? PhysicallyBasedMaterial)?.emissiveIntensity, 1.6)
+        owner.removeAll(); XCTAssertEqual(owner.localizedLights.activeCount, 0)
+        let restored = source.clone(recursive: true); buildRoot.addChild(restored)
+        XCTAssertTrue(SavedPlacedAssetRestorer.apply(saved, to: restored, under: buildRoot))
+        manager.register(restored, model: model, instanceID: id)
+        XCTAssertEqual(owner.localizedLights.activeCount, 1)
+        owner.remove(id); XCTAssertTrue(restored.children.isEmpty)
+        lighting.endSession(); XCTAssertFalse(lighting.localizedPreviewEnabled)
+        XCTAssertEqual(owner.localizedLights.registeredCount, 0)
+    }
+
+    @MainActor
+    func testShippedLocalizedOriginsThroughProductionLoaderAndPreparedClones() async throws {
+        for assetID in ["campfire", "dock", "watch_tower", "lighthouse"] {
+            let entry = try XCTUnwrap(try manifest().first { $0.id == assetID })
+            let model = Model(entry: entry, assetURL: root.appendingPathComponent("App Ready USDZ/\(entry.fileName)"))
+            let loaded = expectation(description: "Localized origin \(assetID)")
+            model.asyncLoadModelEntity { ok, error in XCTAssertTrue(ok, String(describing: error)); loaded.fulfill() }
+            await fulfillment(of: [loaded], timeout: 30)
+            let placed = try XCTUnwrap(model.makePlacementEntity(using: .identity))
+            let parent = Entity(); parent.addChild(placed)
+            let id = UUID(); placed.components.set(LocalModelComponent(instanceID: id, catalogAssetID: assetID, assetFileName: entry.fileName))
+            let bindings = LocalizedLightBindings()
+            bindings.register(placed, instanceID: id, assetID: assetID, url: model.assetURL)
+            bindings.setEnabled(true); bindings.apply(.night)
+            var camera = matrix_identity_float4x4; camera.columns.3 = SIMD4(placed.position.x, placed.position.y, placed.position.z + 0.5, 1)
+            bindings.updateCamera(camera, timestamp: 1)
+            XCTAssertEqual(bindings.activeCount, assetID == "lighthouse" ? 0 : 1, try bindings.report())
+            bindings.endSession(); XCTAssertTrue(placed.children.compactMap { $0 as? PointLight }.isEmpty)
+        }
+    }
 #endif
 
 }

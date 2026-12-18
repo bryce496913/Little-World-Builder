@@ -141,6 +141,7 @@ private struct SceneLightingControl: View {
 #if DEBUG
         return (lighting.architecturalPreviewEnabled ? " · Architecture Preview" : "")
             + (lighting.naturalPreviewEnabled ? " · Natural Preview" : "")
+            + (lighting.localizedPreviewEnabled ? " · Local Lights" : "")
 #else
         return ""
 #endif
@@ -156,6 +157,17 @@ private struct SceneLightingControl: View {
                 }
             }
 #if DEBUG
+            Toggle("Preview Localized Lighting (Debug)", isOn: Binding(
+                get: { lighting.localizedPreviewEnabled }, set: { lighting.setLocalizedPreview($0) }))
+            Picker("Active local-light budget", selection: Binding(
+                get: { lighting.localizedLightBudget }, set: { lighting.setLocalizedLightBudget($0) })) {
+                ForEach(0...3, id: \.self) { Text("\($0) local lights").tag($0) }
+            }
+            Button("Copy Localized Lighting Diagnostics (Debug)") {
+                if let report = try? worldManager.environmentalMaterials.localizedLights.report() {
+                    UIPasteboard.general.string = report
+                }
+            }
             Button("Warm Test (Debug)") { lighting.apply(.warmTest) }
             Toggle("Preview Architectural Illumination (Debug)", isOn: Binding(
                 get: { lighting.architecturalPreviewEnabled },

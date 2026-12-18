@@ -28,6 +28,11 @@ struct ARViewContainer: UIViewRepresentable {
     func updateUIView(_ uiView: CustomARView, context: Context) {}
 
     private func updateScene(for arView: CustomARView) {
+#if DEBUG
+        if let frame = arView.session.currentFrame {
+            worldManager.environmentalMaterials.localizedLights.updateCamera(frame.camera.transform, timestamp: frame.timestamp)
+        }
+#endif
         worldManager.validateHeightEditSession()
         if let model = placementSettings.selectedModel {
             worldManager.beginPlacingAsset(catalogAssetID: model.id)

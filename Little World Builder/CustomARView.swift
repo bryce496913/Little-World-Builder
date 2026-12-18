@@ -341,6 +341,17 @@ final class SceneLightingController: ObservableObject {
     @Published private(set) var configuration: Configuration = .default
     @Published private(set) var resolvedProfile: SceneLightingProfile?
 #if DEBUG
+    @Published private(set) var localizedPreviewEnabled = false
+    @Published private(set) var localizedLightBudget = 3
+    func setLocalizedPreview(_ enabled: Bool) {
+        guard isSessionActive else { return }
+        localizedPreviewEnabled = enabled
+        materialOwner?.localizedLights.setEnabled(enabled)
+    }
+    func setLocalizedLightBudget(_ budget: Int) {
+        localizedLightBudget = min(3, max(0, budget))
+        materialOwner?.localizedLights.setBudget(localizedLightBudget)
+    }
     @Published private(set) var naturalPreviewEnabled = false
     func setNaturalPreview(_ enabled: Bool) {
         guard isSessionActive else { return }
@@ -383,6 +394,8 @@ final class SceneLightingController: ObservableObject {
 #if DEBUG
         owner.setArchitecturalPreview(architecturalPreviewEnabled)
         owner.setNaturalPreview(naturalPreviewEnabled)
+        owner.localizedLights.setBudget(localizedLightBudget)
+        owner.localizedLights.setEnabled(localizedPreviewEnabled)
 #endif
         refreshFromClock()
     }
@@ -442,6 +455,7 @@ final class SceneLightingController: ObservableObject {
 #if DEBUG
         architecturalPreviewEnabled = false
         naturalPreviewEnabled = false
+        localizedPreviewEnabled = false; localizedLightBudget = 3
 #endif
     }
 
@@ -727,6 +741,7 @@ final class EnvironmentalMaterialController {
         }
     }
     // Weak registration metadata only, not a second authored material cache.
+    let localizedLights = LocalizedLightBindings()
     private var candidateRegistrations: [UUID: CandidateRegistration] = [:]
     private(set) var architecturalPreviewEnabled = false
     private(set) var naturalPreviewEnabled = false
@@ -754,6 +769,7 @@ final class EnvironmentalMaterialController {
         architecturalPreviewEnabled = false
         naturalPreviewEnabled = false
         rejectedArchitecturalAssets.removeAll()
+        localizedLights.endSession()
 #endif
     }
 
@@ -772,6 +788,7 @@ final class EnvironmentalMaterialController {
               identity.instanceID == instanceID, identity.catalogAssetID == assetID else { return }
 #if DEBUG
         defer {
+            localizedLights.register(root, instanceID: instanceID, assetID: assetID, url: url)
             if EnvironmentalMaterialConfiguration.debugCandidates.contains(where: { $0.assetID == assetID }) {
                 candidateRegistrations[instanceID] = CandidateRegistration(root: root, assetID: assetID, url: url)
                 if candidateEnabled(assetID) { bindArchitectural(instanceID) }
@@ -802,6 +819,9 @@ final class EnvironmentalMaterialController {
     func apply(_ levels: EnvironmentalEmissionLevels?) {
         guard isSessionActive else { return }
         self.levels = levels
+#if DEBUG
+        localizedLights.apply(levels)
+#endif
         for (id, record) in Array(instances) {
             guard let root = record.root, let parent = record.parent, root.parent === parent else { remove(id); continue }
 #if DEBUG
@@ -841,6 +861,7 @@ final class EnvironmentalMaterialController {
 
     func remove(_ id: UUID) {
 #if DEBUG
+        localizedLights.remove(id)
         candidateRegistrations.removeValue(forKey: id)
         architecturalObservations.removeValue(forKey: id)
 #endif
@@ -854,6 +875,7 @@ final class EnvironmentalMaterialController {
         instances.removeAll(); rejections.removeAll()
 #if DEBUG
         candidateRegistrations.removeAll(); architecturalObservations.removeAll()
+        localizedLights.removeAll()
 #endif
     }
 
@@ -1221,6 +1243,184 @@ final class RuntimeMaterialProbe: ObservableObject {
         guard let root, manager.entity(for: id) === root, root.parent === manager.buildRoot else {
             reset(); return
         }
+    }
+}
+#endif
+#if DEBUG
+/// Registration/lifetime bindings, not a second lighting controller. No clock, timer or scene search.
+final class LocalizedLightBindings {
+    struct Configuration {
+        let assetID: String, sha256: String
+        let localPosition: SIMD3<Float>
+        let maximumLumens: Float, radiusMeters: Float
+        let role: EnvironmentalMaterialRole
+        var blockedReason: String? = nil
+    }
+    static let configurations: [Configuration] = [
+        .init(assetID: "campfire", sha256: "4fe2d54e9529d5e3aa32364e72e1c3b4be31b3b5a1ef66234f41354686926641",
+              localPosition: [0.00002, 0.00070, 0], maximumLumens: 90, radiusMeters: 0.35, role: .flame),
+        .init(assetID: "dock", sha256: "9753bfcc1be58e9728d921e0c3d57155572f94b2deb0f8ff7ea7d40e49a8b409",
+              localPosition: [0.00535, 0.004325, 0.00115], maximumLumens: 35, radiusMeters: 0.30, role: .window),
+        .init(assetID: "watch_tower", sha256: "06006aae72ac5433b0a16ee76c94ea269fe2b16725e50919bd0407b5d2a0ae3a",
+              localPosition: [0.001524, 0.00810, -0.00132], maximumLumens: 30, radiusMeters: 0.30, role: .window),
+        .init(assetID: "lighthouse", sha256: "fa0f87260659d1992bce982d4c1f616524797df725f4152a81e1c60a5bc8df11",
+              localPosition: [0, 0.009635, 0], maximumLumens: 0, radiusMeters: 0, role: .searchlight,
+              blockedReason: "Spotlight disabled: no verified animated joint attachment through the flattened ModelEntity path. No independent rotation fallback.")
+    ]
+    private final class Binding {
+        weak var root: Entity?
+        weak var parent: Entity?
+        let config: Configuration
+        let rejection: String?
+        var light: PointLight?
+        init(root: Entity, config: Configuration, rejection: String?) {
+            self.root = root; parent = root.parent; self.config = config; self.rejection = rejection
+        }
+    }
+    struct Observation: Codable {
+        let instanceID: UUID, assetID: String
+        let localPosition: [Float]
+        let worldPosition: [Float]?
+        let active: Bool
+        let lumens: Float
+        let radiusMeters: Float
+        let reason: String?
+    }
+    private var bindings: [UUID: Binding] = [:]
+    private var levels: EnvironmentalEmissionLevels?
+    private var camera: simd_float4x4?
+    private var lastSample: TimeInterval?
+    private(set) var enabled = false
+    private(set) var budget = 3
+    private let verify: (URL, String) -> Bool
+    // Finite cache: only the four pinned configurations can reach this function.
+    private var packageChecks: [String: (URL, Int?, Date?, Bool)] = [:]
+    var activeCount: Int { bindings.values.filter { $0.light != nil }.count }
+    var registeredCount: Int { bindings.count }
+    var activeInstanceIDs: Set<UUID> { Set(bindings.compactMap { $0.value.light == nil ? nil : $0.key }) }
+
+    init(verify: @escaping (URL, String) -> Bool = { url, expected in
+        guard let data = try? Data(contentsOf: url) else { return false }
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() == expected
+    }) { self.verify = verify }
+
+    func register(_ root: Entity, instanceID: UUID, assetID: String, url: URL) {
+        guard let config = Self.configurations.first(where: { $0.assetID == assetID }), root.parent != nil,
+              let identity = root.components[LocalModelComponent.self], identity.instanceID == instanceID,
+              identity.catalogAssetID == assetID else { return }
+        if bindings[instanceID]?.root === root { return }
+        remove(instanceID)
+        let metadata = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        let valid: Bool
+        if let previous = packageChecks[assetID], previous.0 == url,
+           previous.1 == metadata?.fileSize, previous.2 == metadata?.contentModificationDate {
+            valid = previous.3
+        } else {
+            valid = url.lastPathComponent == assetID + ".usdz" && verify(url, config.sha256)
+            packageChecks[assetID] = (url, metadata?.fileSize, metadata?.contentModificationDate, valid)
+        }
+        // The three supported exports use metersPerUnit=1 and identity USD root transforms.
+        // Fail if importer geometry no longer contains the authored source location.
+        let bounds = root.visualBounds(relativeTo: root)
+        let p = config.localPosition
+        let contains = (0..<3).allSatisfy { bounds.min[$0].isFinite && bounds.max[$0].isFinite && p[$0] >= bounds.min[$0] - 0.00001 && p[$0] <= bounds.max[$0] + 0.00001 }
+        let reason = !valid ? "Package identity mismatch" : (config.blockedReason ?? (contains ? nil : "Authored light origin outside imported bounds"))
+        bindings[instanceID] = Binding(root: root, config: config, rejection: reason)
+        refresh()
+    }
+
+    func setEnabled(_ value: Bool) { enabled = value; refresh() }
+    func setBudget(_ value: Int) { budget = min(3, max(0, value)); refresh() }
+    func apply(_ value: EnvironmentalEmissionLevels?) { levels = value; refresh() }
+
+    /// Reuse the existing AR update callback at <=4 Hz. Only registered sources are inspected.
+    func updateCamera(_ transform: simd_float4x4, timestamp: TimeInterval) {
+        guard enabled, levels != nil, timestamp.isFinite,
+              (0..<4).allSatisfy({ column in (0..<4).allSatisfy { transform[column][$0].isFinite } }) else { return }
+        if let lastSample, timestamp >= lastSample, timestamp - lastSample < 0.25 { return }
+        camera = transform; lastSample = timestamp; refresh()
+    }
+
+    private func strength(_ binding: Binding) -> Float {
+        let value = levels?.value(for: binding.config.role) ?? 0
+        return value.isFinite ? min(1, max(0, value)) : 0
+    }
+    private func isEnabled(_ root: Entity) -> Bool {
+        var node: Entity? = root
+        while let current = node {
+            if !current.isEnabled { return false }
+            node = current.parent
+        }
+        return true
+    }
+
+    private func refresh() {
+        for (id, binding) in Array(bindings) {
+            guard let root = binding.root, let parent = binding.parent, root.parent === parent,
+                  let identity = root.components[LocalModelComponent.self], identity.instanceID == id,
+                  identity.catalogAssetID == binding.config.assetID else { remove(id); continue }
+        }
+        var ranked: [(UUID, Bool, Float)] = []
+        if enabled, levels != nil, let camera {
+            let origin = SIMD3<Float>(camera.columns.3.x, camera.columns.3.y, camera.columns.3.z)
+            let forward = -SIMD3<Float>(camera.columns.2.x, camera.columns.2.y, camera.columns.2.z)
+            for (id, binding) in bindings {
+                guard binding.rejection == nil, let root = binding.root, isEnabled(root), strength(binding) > 0 else { continue }
+                let delta = root.convert(position: binding.config.localPosition, to: nil) - origin
+                let distance = simd_length(delta)
+                guard distance.isFinite, distance <= 2 else { continue }
+                ranked.append((id, simd_dot(delta, forward) >= 0, distance))
+            }
+        }
+        ranked.sort {
+            if $0.1 != $1.1 { return $0.1 && !$1.1 }
+            if $0.2 != $1.2 { return $0.2 < $1.2 }
+            return $0.0.uuidString < $1.0.uuidString
+        }
+        let selected = Set(ranked.prefix(budget).map { $0.0 })
+        for (id, binding) in bindings {
+            guard selected.contains(id), let root = binding.root else {
+                binding.light?.removeFromParent(); binding.light = nil; continue
+            }
+            let light: PointLight
+            if let existing = binding.light { light = existing }
+            else {
+                light = PointLight(); light.name = "debug-local-light-\(binding.config.assetID)"
+                light.components.set(NonSelectableComponent())
+                light.position = binding.config.localPosition
+                root.addChild(light); binding.light = light
+            }
+            // RealityKit PointLight has no dynamic shadow component. Radius is expressed in meters.
+            // Imported miniature normalization can multiply parent scale by hundreds.
+            // Keep the emitter at its asset-local origin but the attenuation scale in world meters.
+            light.setScale(SIMD3<Float>(repeating: 1), relativeTo: nil)
+            light.light.color = UIColor(red: 1, green: binding.config.assetID == "campfire" ? 0.58 : 0.72, blue: 0.32, alpha: 1)
+            light.light.intensity = binding.config.maximumLumens * strength(binding)
+            light.light.attenuationRadius = binding.config.radiusMeters
+        }
+    }
+
+    func remove(_ id: UUID) { bindings.removeValue(forKey: id)?.light?.removeFromParent() }
+    func removeAll() { for binding in bindings.values { binding.light?.removeFromParent() }; bindings.removeAll() }
+    func endSession() { removeAll(); enabled = false; levels = nil; camera = nil; lastSample = nil; budget = 3 }
+
+    func report() throws -> String {
+        struct Report: Codable {
+            let enabled: Bool, budget: Int, active: Int
+            let rendering: String
+            let sources: [Observation]
+        }
+        let sources = bindings.map { id, binding -> Observation in
+            let local = binding.config.localPosition
+            let world = binding.root?.convert(position: local, to: nil)
+            return .init(instanceID: id, assetID: binding.config.assetID, localPosition: [local.x, local.y, local.z],
+                         worldPosition: world.map { [$0.x, $0.y, $0.z] }, active: binding.light != nil,
+                         lumens: binding.light?.light.intensity ?? 0, radiusMeters: binding.config.radiusMeters,
+                         reason: binding.rejection ?? (binding.light == nil ? "Disabled, zero profile, budget/distance limit, or awaiting camera sample" : nil))
+        }.sorted { $0.instanceID.uuidString < $1.instanceID.uuidString }
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return String(decoding: try encoder.encode(Report(enabled: enabled, budget: budget, active: activeCount,
+            rendering: "Debug AR point-light experiment; iPhone appearance/performance pending. Camera pixels are not illuminated. Lighthouse animated spotlight is blocked.", sources: sources)), as: UTF8.self)
     }
 }
 #endif
