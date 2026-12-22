@@ -117,10 +117,10 @@ from code. There's no hand-modelled source.
 
 | Asset | Clip | Loop | Content |
 | --- | --- | --- | --- |
-| `weather_rain` | `weather_rain_fall` | 1 s (24 f) | 90 pale-blue capsule drops falling 0.9 m |
+| `weather_rain` | `weather_rain_fall` | 1 s (24 f) | 90 short pale-blue drops (2 cm) falling 0.9 m |
 | `weather_snow` | `weather_snow_fall` | 8 s | 70 chunky white low-poly flakes with a gentle wobble |
 | `weather_cloud` | `weather_cloud_drift` | 60 s | 5 puffy clouds circling slowly at about 1.05 m |
-| `weather_fog` | `weather_fog_drift` | 30 s | 10 flat translucent patches, 1.5–5 cm above ground |
+| `weather_fog` | `weather_fog_drift` | 30 s | v2: 60 small soft flattened puffs, 1–3 cm above ground |
 
 **Rig and export:**
 - One joined mesh with one bone per particle and rigid weights.
@@ -155,3 +155,9 @@ rain materials, and the look and scale in AR.
 4. Tap through rain onto objects: you can still select and place, and effects can't be selected.
 5. Save → Clear → Restore: the weather reappears for the restored scene, and the save contains no weather.
 6. Note frame rate with Rain + Clouds over the baseline scene.
+
+### Phase 2 iPhone review (Bryce)
+- **Snow:** good.
+- **Rain:** drops too long. Shortened from 4.5 cm to 2 cm.
+- **Fog:** read as large solid grey slabs, because the USD material alpha didn't survive. Rebuilt as 60 small soft
+  puffs. Translucency now comes from `OpacityComponent`: fog capped at 0.5 opacity, rain at 0.8.
