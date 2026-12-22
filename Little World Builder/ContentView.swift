@@ -27,6 +27,8 @@ struct ContentView: View {
                 ARTopBar(onMenu: { dismiss() })
                 SceneLightingControl(lighting: sceneManager.lighting)
                     .padding(.horizontal, 16)
+                WeatherControl(weather: sceneManager.weather)
+                    .padding(.horizontal, 16)
                 if let feedback = saveConfirmation.feedback {
                     WorldSaveBanner(feedback: feedback)
                         .padding(.horizontal, 16)
@@ -53,6 +55,7 @@ struct ContentView: View {
 #if DEBUG
             self.sceneManager.materialReports.clear()
 #endif
+            self.sceneManager.weather.endSession()
             self.sceneManager.lighting.endSession()
             // 072F: stop per-frame scene work and camera/tracking once the builder is gone. The update
             // closure retains the AR view; re-entry makes a new view, session and subscription.
@@ -121,6 +124,60 @@ private struct WorldSaveBanner: View {
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(AppTheme.highlight, lineWidth: 1))
         .accessibilityElement(children: .combine)
         .allowsHitTesting(false)
+    }
+}
+
+/// Weather menu. Session-only; Phase 1 adjusts scene lighting, visuals arrive in Phase 2.
+private struct WeatherControl: View {
+    @ObservedObject var weather: WeatherController
+
+    private var title: String {
+        let base: String
+        switch weather.mode {
+        case .automatic: base = "Auto — \(weather.state.rawValue)"
+        case .manual(let state): base = state.rawValue
+        }
+        return "Weather: " + base + (weather.activeEvent.map { " · \($0.rawValue)" } ?? "")
+            + (weather.isPaused ? " · Paused" : "")
+    }
+
+    var body: some View {
+        Menu {
+            Button("Auto") { weather.setMode(.automatic) }
+            Section("Weather") {
+                ForEach(WeatherState.allCases) { state in
+                    Button(state.rawValue) { weather.setMode(.manual(state)) }
+                }
+            }
+            Section("Effects") {
+                ForEach(WeatherEffect.allCases) { effect in
+                    Toggle(effect.rawValue, isOn: Binding(
+                        get: { weather.enabledEffects.contains(effect) },
+                        set: { weather.setEffect(effect, enabled: $0) }))
+                }
+                Toggle("Rare Events", isOn: Binding(
+                    get: { weather.rareEventsEnabled }, set: { weather.setRareEventsEnabled($0) }))
+            }
+            Toggle("Pause Weather", isOn: Binding(get: { weather.isPaused }, set: { weather.setPaused($0) }))
+#if DEBUG
+            Section("Preview Event (Debug)") {
+                ForEach(RareWeatherEvent.allCases) { event in
+                    Button(event.rawValue) { weather.previewEvent(event) }
+                }
+            }
+#endif
+        } label: {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(AppTheme.text)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .background(AppTheme.surface.opacity(0.96))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(AppTheme.accent, lineWidth: 1))
+        }
+        .accessibilityLabel(title)
     }
 }
 
