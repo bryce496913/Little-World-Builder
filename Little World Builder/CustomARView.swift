@@ -507,15 +507,13 @@ final class SceneLightingController: ObservableObject {
     }
 }
 
-// Production configuration: only the five Root slots verified by Bryce on 2026-12-16.
+// Production configuration: five Root slots verified 2026-12-16, plus the 16 architectural and
+// natural mappings Bryce accepted on iPhone (072D.2A/072D.2B), promoted in 072D.3.
 enum EnvironmentalMaterialRole: CaseIterable, Hashable {
     case window, flame, innerFire, sparks, searchlight
-#if DEBUG
     case magicalWater, bioluminescence, magicalMushroom, fluorescentCoral, lava
-#endif
 }
 
-#if DEBUG
 struct NaturalEmissionLevels: Equatable {
     let water: Float, creature: Float, mushroom: Float, coral: Float, lava: Float
     static let morning = Self(water: 0.20, creature: 0.10, mushroom: 0.10, coral: 0.10, lava: 0.70)
@@ -528,11 +526,9 @@ struct NaturalEmissionLevels: Equatable {
                      mushroom: mix(mushroom, b.mushroom), coral: mix(coral, b.coral), lava: mix(lava, b.lava))
     }
 }
-#endif
 
 struct EnvironmentalEmissionLevels: Equatable {
     let window: Float, flame: Float, innerFire: Float, sparks: Float, searchlight: Float
-#if DEBUG
     var natural: NaturalEmissionLevels = .day
     private func withNatural(_ value: NaturalEmissionLevels) -> Self {
         var result = self; result.natural = value; return result
@@ -541,12 +537,6 @@ struct EnvironmentalEmissionLevels: Equatable {
     static let day = Self(window: 0, flame: 0.30, innerFire: 0.40, sparks: 0.20, searchlight: 0).withNatural(.day)
     static let evening = Self(window: 0.65, flame: 0.80, innerFire: 0.90, sparks: 0.65, searchlight: 0.65).withNatural(.evening)
     static let night = Self(window: 1, flame: 1, innerFire: 1, sparks: 1, searchlight: 1).withNatural(.night)
-#else
-    static let morning = Self(window: 0.15, flame: 0.45, innerFire: 0.55, sparks: 0.35, searchlight: 0.15)
-    static let day = Self(window: 0, flame: 0.30, innerFire: 0.40, sparks: 0.20, searchlight: 0)
-    static let evening = Self(window: 0.65, flame: 0.80, innerFire: 0.90, sparks: 0.65, searchlight: 0.65)
-    static let night = Self(window: 1, flame: 1, innerFire: 1, sparks: 1, searchlight: 1)
-#endif
     func value(for role: EnvironmentalMaterialRole) -> Float {
         switch role {
         case .window: return window
@@ -554,24 +544,18 @@ struct EnvironmentalEmissionLevels: Equatable {
         case .innerFire: return innerFire
         case .sparks: return sparks
         case .searchlight: return searchlight
-#if DEBUG
         case .magicalWater: return natural.water
         case .bioluminescence: return natural.creature
         case .magicalMushroom: return natural.mushroom
         case .fluorescentCoral: return natural.coral
         case .lava: return natural.lava
-#endif
         }
     }
     func interpolated(to b: Self, fraction t: Float) -> Self {
         func mix(_ a: Float, _ b: Float) -> Float { a + (b - a) * t }
         let result = Self(window: mix(window, b.window), flame: mix(flame, b.flame),
                      innerFire: mix(innerFire, b.innerFire), sparks: mix(sparks, b.sparks), searchlight: mix(searchlight, b.searchlight))
-#if DEBUG
         return result.withNatural(natural.interpolated(to: b.natural, fraction: t))
-#else
-        return result
-#endif
     }
 }
 
@@ -581,21 +565,23 @@ struct EnvironmentalMaterialConfiguration {
     enum Response: Equatable { case replaceWhenPositive, authoredPlusBoost }
     enum Colour {
         case authored, fixed(SIMD3<Float>)
-#if DEBUG
         case baseColour
-#endif
     }
     let assetID: String
     let selector: Selector = .root
     let supportedType: SupportedType = .physicallyBased
     let index: Int
-    let materialCount: Int
+    /// Exact root material count, or nil when the promoted 072D.3 contract captures the observed
+    /// count at registration (index must exist and be PhysicallyBasedMaterial; no fallback slot).
+    let materialCount: Int?
     let sha256: String
     let role: EnvironmentalMaterialRole
     let colour: Colour
     let response: Response
     /// Replacement maximum, or maximum *additional* intensity for authoredPlusBoost.
     let maximum: Float
+    /// Shipped file name when it differs from "<assetID>.usdz".
+    var filename: String? = nil
 #if DEBUG
     var approval: Approval = .verifiedProduction
 #endif
@@ -616,6 +602,36 @@ struct EnvironmentalMaterialConfiguration {
         .init(assetID: "lighthouse", index: 6, materialCount: 7,
               sha256: "fa0f87260659d1992bce982d4c1f616524797df725f4152a81e1c60a5bc8df11",
               role: .searchlight, colour: .authored, response: .authoredPlusBoost, maximum: 1.5)
+    ] + promoted
+
+    private static func window(_ id: String, _ sha: String, index: Int, lantern: Bool = false, file: String? = nil) -> Self {
+        .init(assetID: id, index: index, materialCount: nil, sha256: sha, role: .window,
+              colour: .fixed(lantern ? [1, 0.72, 0.36] : [1, 0.82, 0.55]), response: .replaceWhenPositive,
+              maximum: lantern ? 2 : 1.8, filename: file)
+    }
+    private static func natural(_ id: String, _ sha: String, index: Int, role: EnvironmentalMaterialRole,
+                                maximum: Float, file: String? = nil) -> Self {
+        .init(assetID: id, index: index, materialCount: nil, sha256: sha, role: role, colour: .baseColour,
+              response: .replaceWhenPositive, maximum: maximum, filename: file)
+    }
+    /// 072D.3: accepted on iPhone (architecture 18/18, natural accepted). Values are unchanged from the previews.
+    static let promoted: [Self] = [
+        window("log_cabin", "9c3f7ca8f7c8e120e0e38eac60e29cfc8beb246561b12adf091d274a86fe4772", index: 5),
+        window("beach_hut", "68f423bf5b08e80b1c29d5cfd3c2c5cc9e402bbc28e7d7171f9f0641c67d2555", index: 5),
+        window("fishing_shack", "a9b6ef1a00d929498bc4d505d96736cb85ec4a691c4c02fd412832ca67c90f54", index: 5),
+        window("windmill", "21a28dd873c62793b13ea1f05b90320a1f05f9fb193b86dff150d33f3a32b207", index: 5),
+        window("dock", "9753bfcc1be58e9728d921e0c3d57155572f94b2deb0f8ff7ea7d40e49a8b409", index: 3, lantern: true),
+        window("lighthouse", "fa0f87260659d1992bce982d4c1f616524797df725f4152a81e1c60a5bc8df11", index: 2),
+        window("watch_tower", "06006aae72ac5433b0a16ee76c94ea269fe2b16725e50919bd0407b5d2a0ae3a", index: 4, lantern: true),
+        window("fishing_boat", "fcb34094f72176b0a99c90b09be450ab4358a0e5f5c1f58e11fe8e4967ab491c", index: 5, file: "fishingboat.usdz"),
+        window("pirate_ship", "6eedca6c6b3fdf2f40c305fe95d83f78ba3eddf1de744dac69dd1529ddbd0f13", index: 6),
+        natural("boiling_magical_springs", "3b6d162a1c79280de520bffccb57dedde7bb5f9f6d2bacabb760685d22eb9fe7", index: 2, role: .magicalWater, maximum: 0.8),
+        natural("swampy_green_bubbling_water", "5761edac91273cba25a7d2e7b5664601b233f92a4f37df94edf9de99cea8aaca", index: 1, role: .magicalWater, maximum: 0.8),
+        natural("jellyfish", "78144ee59b2db2ee04316cd257b146db5d234a092fb61c8f2ca2687f5b05c8fa", index: 2, role: .bioluminescence, maximum: 0.8, file: "jelly_fish.usdz"),
+        natural("large_mushroom", "5017f2c587d54b18b4566171c7b3f811c4997e413bf1b0100acd1368997e6424", index: 3, role: .magicalMushroom, maximum: 0.8),
+        natural("mushrooms", "03f30998a135240b2a03669e96a4d02f40378f11acc3f57af283f463767b7a42", index: 1, role: .magicalMushroom, maximum: 0.8),
+        natural("coral", "5165fd93301dbb72b2986d2c8f7fdf6134a46242aa5a588611e8e140d93592d0", index: 1, role: .fluorescentCoral, maximum: 0.6),
+        natural("volcano_island", "21bb0b39c4e22f0abb5a45ee64fdae875cff8fc470c5d734079e4b270f26cc3e", index: 2, role: .lava, maximum: 1.2),
     ]
 
     func material(from original: PhysicallyBasedMaterial, strength: Float) -> PhysicallyBasedMaterial {
@@ -624,9 +640,7 @@ struct EnvironmentalMaterialConfiguration {
         if case .fixed(let rgb) = colour {
             result.emissiveColor = .init(color: UIColor(red: CGFloat(rgb.x), green: CGFloat(rgb.y), blue: CGFloat(rgb.z), alpha: 1))
         }
-#if DEBUG
         if case .baseColour = colour { result.emissiveColor = .init(color: original.baseColor.tint) }
-#endif
         let amount = min(1, strength) * maximum
         switch response {
         case .replaceWhenPositive: result.emissiveIntensity = amount
@@ -654,26 +668,10 @@ extension EnvironmentalMaterialConfiguration {
                   response: .replaceWhenPositive, maximum: maximumOverride ?? (lantern ? 2 : 1.8), approval: .proposed)
         }
     }
-    static let architecturalCandidates: [ArchitecturalCandidate] = [
-        .init(assetID: "log_cabin", filename: "log_cabin.usdz", sha256: "9c3f7ca8f7c8e120e0e38eac60e29cfc8beb246561b12adf091d274a86fe4772", index: 5, lantern: false),
-        .init(assetID: "beach_hut", filename: "beach_hut.usdz", sha256: "68f423bf5b08e80b1c29d5cfd3c2c5cc9e402bbc28e7d7171f9f0641c67d2555", index: 5, lantern: false),
-        .init(assetID: "fishing_shack", filename: "fishing_shack.usdz", sha256: "a9b6ef1a00d929498bc4d505d96736cb85ec4a691c4c02fd412832ca67c90f54", index: 5, lantern: false),
-        .init(assetID: "windmill", filename: "windmill.usdz", sha256: "21a28dd873c62793b13ea1f05b90320a1f05f9fb193b86dff150d33f3a32b207", index: 5, lantern: false),
-        .init(assetID: "dock", filename: "dock.usdz", sha256: "9753bfcc1be58e9728d921e0c3d57155572f94b2deb0f8ff7ea7d40e49a8b409", index: 3, lantern: true),
-        .init(assetID: "lighthouse", filename: "lighthouse.usdz", sha256: "fa0f87260659d1992bce982d4c1f616524797df725f4152a81e1c60a5bc8df11", index: 2, lantern: false),
-        .init(assetID: "watch_tower", filename: "watch_tower.usdz", sha256: "06006aae72ac5433b0a16ee76c94ea269fe2b16725e50919bd0407b5d2a0ae3a", index: 4, lantern: true),
-        .init(assetID: "fishing_boat", filename: "fishingboat.usdz", sha256: "fcb34094f72176b0a99c90b09be450ab4358a0e5f5c1f58e11fe8e4967ab491c", index: 5, lantern: false),
-        .init(assetID: "pirate_ship", filename: "pirate_ship.usdz", sha256: "6eedca6c6b3fdf2f40c305fe95d83f78ba3eddf1de744dac69dd1529ddbd0f13", index: 6, lantern: false),
-    ]
-    static let naturalCandidates: [ArchitecturalCandidate] = [
-        .init(assetID: "boiling_magical_springs", filename: "boiling_magical_springs.usdz", sha256: "3b6d162a1c79280de520bffccb57dedde7bb5f9f6d2bacabb760685d22eb9fe7", index: 2, lantern: false, naturalRole: .magicalWater, maximumOverride: 0.8),
-        .init(assetID: "swampy_green_bubbling_water", filename: "swampy_green_bubbling_water.usdz", sha256: "5761edac91273cba25a7d2e7b5664601b233f92a4f37df94edf9de99cea8aaca", index: 1, lantern: false, naturalRole: .magicalWater, maximumOverride: 0.8),
-        .init(assetID: "jellyfish", filename: "jelly_fish.usdz", sha256: "78144ee59b2db2ee04316cd257b146db5d234a092fb61c8f2ca2687f5b05c8fa", index: 2, lantern: false, naturalRole: .bioluminescence, maximumOverride: 0.8),
-        .init(assetID: "large_mushroom", filename: "large_mushroom.usdz", sha256: "5017f2c587d54b18b4566171c7b3f811c4997e413bf1b0100acd1368997e6424", index: 3, lantern: false, naturalRole: .magicalMushroom, maximumOverride: 0.8),
-        .init(assetID: "mushrooms", filename: "mushrooms.usdz", sha256: "03f30998a135240b2a03669e96a4d02f40378f11acc3f57af283f463767b7a42", index: 1, lantern: false, naturalRole: .magicalMushroom, maximumOverride: 0.8),
-        .init(assetID: "coral", filename: "coral.usdz", sha256: "5165fd93301dbb72b2986d2c8f7fdf6134a46242aa5a588611e8e140d93592d0", index: 1, lantern: false, naturalRole: .fluorescentCoral, maximumOverride: 0.6),
-        .init(assetID: "volcano_island", filename: "volcano_island.usdz", sha256: "21bb0b39c4e22f0abb5a45ee64fdae875cff8fc470c5d734079e4b270f26cc3e", index: 2, lantern: false, naturalRole: .lava, maximumOverride: 1.2),
-    ]
+    // All 16 former candidates were promoted to `registry` in 072D.3. The Debug preview layer is kept
+    // for future proposals; listing a promoted asset here would double-bind its production slot.
+    static let architecturalCandidates: [ArchitecturalCandidate] = []
+    static let naturalCandidates: [ArchitecturalCandidate] = []
     static let debugCandidates: [ArchitecturalCandidate] = architecturalCandidates + naturalCandidates
 
 }
@@ -799,8 +797,8 @@ final class EnvironmentalMaterialController {
         remove(instanceID)
         let configs = EnvironmentalMaterialConfiguration.registry.filter { $0.assetID == assetID }
         guard let contract = configs.first else { return }
-        guard packageMatches(contract, url: url) else { reject(instanceID, "Package identity changed; selectors need revalidation"); return }
-        guard let model = root.components[ModelComponent.self], model.materials.count == contract.materialCount else {
+        guard packageMatches(contract, url: url, filename: contract.filename) else { reject(instanceID, "Package identity changed; selectors need revalidation"); return }
+        guard let model = root.components[ModelComponent.self], contract.materialCount.map({ model.materials.count == $0 }) ?? true else {
             reject(instanceID, "Root material layout differs from verified contract"); return
         }
         var slots: [Slot] = []
@@ -1266,15 +1264,27 @@ final class LocalizedLightBindings {
         .init(assetID: "watch_tower", sha256: "06006aae72ac5433b0a16ee76c94ea269fe2b16725e50919bd0407b5d2a0ae3a",
               localPosition: [0.001524, 0.00810, -0.00132], maximumLumens: 30, radiusMeters: 0.30, role: .window),
         .init(assetID: "lighthouse", sha256: "fa0f87260659d1992bce982d4c1f616524797df725f4152a81e1c60a5bc8df11",
-              localPosition: [0, 0.009635, 0], maximumLumens: 0, radiusMeters: 0, role: .searchlight,
-              blockedReason: "Spotlight disabled: no verified animated joint attachment through the flattened ModelEntity path. No independent rotation fallback.")
+              localPosition: [0, 0.009635, 0], maximumLumens: 120, radiusMeters: 0.6, role: .searchlight)
     ]
+    /// 072E.1: the spotlight follows the evaluated `root/searchBeam` joint of the placed ModelEntity.
+    /// No second clock: pose, visibility (skeletal scale) and pause all come from the asset's own clip.
+    enum Searchlight {
+        static let jointSuffix = "searchBeam"
+        /// Beam mesh in joint space runs from the pivot to (0.008, -0.00115, 0): +X, tilted slightly down.
+        static let beamDirection = simd_normalize(SIMD3<Float>(0.008, -0.00115, 0))
+        /// The clip hides the beam with scale 0 for 270 of its 300 seconds.
+        static let visibleScale: Float = 0.05
+        static let innerAngleDegrees: Float = 8, outerAngleDegrees: Float = 18
+    }
     private final class Binding {
         weak var root: Entity?
         weak var parent: Entity?
         let config: Configuration
         let rejection: String?
-        var light: PointLight?
+        var light: Entity?
+        var beamJoint: (root: Int, beam: Int)?
+        var beamVisible = false
+        var beamYawDegrees: Float?
         init(root: Entity, config: Configuration, rejection: String?) {
             self.root = root; parent = root.parent; self.config = config; self.rejection = rejection
         }
@@ -1287,6 +1297,8 @@ final class LocalizedLightBindings {
         let lumens: Float
         let radiusMeters: Float
         let reason: String?
+        var beamVisible: Bool? = nil
+        var beamYawDegrees: Float? = nil
     }
     private var bindings: [UUID: Binding] = [:]
     private var levels: EnvironmentalEmissionLevels?
@@ -1326,8 +1338,21 @@ final class LocalizedLightBindings {
         let bounds = root.visualBounds(relativeTo: root)
         let p = config.localPosition
         let contains = (0..<3).allSatisfy { bounds.min[$0].isFinite && bounds.max[$0].isFinite && p[$0] >= bounds.min[$0] - 0.00001 && p[$0] <= bounds.max[$0] + 0.00001 }
-        let reason = !valid ? "Package identity mismatch" : (config.blockedReason ?? (contains ? nil : "Authored light origin outside imported bounds"))
-        bindings[instanceID] = Binding(root: root, config: config, rejection: reason)
+        var reason = !valid ? "Package identity mismatch" : (config.blockedReason ?? (contains ? nil : "Authored light origin outside imported bounds"))
+        var joints: (root: Int, beam: Int)?
+        if reason == nil, config.role == .searchlight {
+            // Fail closed: without the evaluated joint there is no synchronized spotlight, and no fallback.
+            let names = (root as? ModelEntity)?.jointNames ?? []
+            if let beam = names.firstIndex(where: { $0 == "root/" + Searchlight.jointSuffix || $0.hasSuffix("/" + Searchlight.jointSuffix) }),
+               let parent = names.firstIndex(where: { $0 == "root" }) {
+                joints = (parent, beam)
+            } else {
+                reason = "Spotlight disabled: root ModelEntity exposes no root/searchBeam joint (\(names.count) joints)"
+            }
+        }
+        let binding = Binding(root: root, config: config, rejection: reason)
+        binding.beamJoint = joints
+        bindings[instanceID] = binding
         refresh()
     }
 
@@ -1339,6 +1364,7 @@ final class LocalizedLightBindings {
     func updateCamera(_ transform: simd_float4x4, timestamp: TimeInterval) {
         guard enabled, levels != nil, timestamp.isFinite,
               (0..<4).allSatisfy({ column in (0..<4).allSatisfy { transform[column][$0].isFinite } }) else { return }
+        syncSearchlights() // Every frame, but only lighthouse bindings: follows the clip without lag.
         if let lastSample, timestamp >= lastSample, timestamp - lastSample < 0.25 { return }
         camera = transform; lastSample = timestamp; refresh()
     }
@@ -1347,6 +1373,35 @@ final class LocalizedLightBindings {
         let value = levels?.value(for: binding.config.role) ?? 0
         return value.isFinite ? min(1, max(0, value)) : 0
     }
+    /// Reads the clip's current pose; when paused it holds the same phase, so the light holds too.
+    private func searchlightPose(_ binding: Binding) -> (position: SIMD3<Float>, orientation: simd_quatf, visible: Bool)? {
+        guard let joints = binding.beamJoint, let model = binding.root as? ModelEntity else { return nil }
+        let transforms = model.jointTransforms
+        guard transforms.indices.contains(joints.root), transforms.indices.contains(joints.beam) else { return nil }
+        // Joint transforms are relative to the parent joint; the skeleton root sits at the model origin.
+        let parent = transforms[joints.root], beam = transforms[joints.beam]
+        let matrix = parent.matrix * beam.matrix
+        let position = SIMD3<Float>(matrix.columns.3.x, matrix.columns.3.y, matrix.columns.3.z)
+        let rotation = parent.rotation * beam.rotation
+        let scale = min(beam.scale.x, beam.scale.y, beam.scale.z) * min(parent.scale.x, parent.scale.y, parent.scale.z)
+        let aim = rotation.act(Searchlight.beamDirection)
+        guard (0..<3).allSatisfy({ position[$0].isFinite && aim[$0].isFinite }), simd_length(aim) > 0 else { return nil }
+        // SpotLight shines down its local -Z axis.
+        return (position, simd_quatf(from: [0, 0, -1], to: simd_normalize(aim)), scale > Searchlight.visibleScale)
+    }
+
+    private func syncSearchlights() {
+        for binding in bindings.values where binding.beamJoint != nil {
+            guard let pose = searchlightPose(binding) else { binding.beamVisible = false; continue }
+            binding.beamVisible = pose.visible
+            let aim = pose.orientation.act([0, 0, -1])
+            binding.beamYawDegrees = atan2(-aim.z, aim.x) * 180 / .pi
+            guard let light = binding.light as? SpotLight else { continue }
+            light.position = pose.position; light.orientation = pose.orientation
+            light.light.intensity = pose.visible ? binding.config.maximumLumens * strength(binding) : 0
+        }
+    }
+
     private func isEnabled(_ root: Entity) -> Bool {
         var node: Entity? = root
         while let current = node {
@@ -1384,8 +1439,25 @@ final class LocalizedLightBindings {
             guard selected.contains(id), let root = binding.root else {
                 binding.light?.removeFromParent(); binding.light = nil; continue
             }
+            if binding.beamJoint != nil {
+                let light: SpotLight
+                if let existing = binding.light as? SpotLight { light = existing }
+                else {
+                    light = SpotLight(); light.name = "debug-local-light-searchlight"
+                    light.components.set(NonSelectableComponent())
+                    light.position = binding.config.localPosition
+                    root.addChild(light); binding.light = light
+                }
+                light.setScale(SIMD3<Float>(repeating: 1), relativeTo: nil)
+                light.light.color = UIColor(red: 1, green: 0.9, blue: 0.7, alpha: 1)
+                light.light.innerAngleInDegrees = Searchlight.innerAngleDegrees
+                light.light.outerAngleInDegrees = Searchlight.outerAngleDegrees
+                light.light.attenuationRadius = binding.config.radiusMeters
+                syncSearchlights()
+                continue
+            }
             let light: PointLight
-            if let existing = binding.light { light = existing }
+            if let existing = binding.light as? PointLight { light = existing }
             else {
                 light = PointLight(); light.name = "debug-local-light-\(binding.config.assetID)"
                 light.components.set(NonSelectableComponent())
@@ -1415,14 +1487,19 @@ final class LocalizedLightBindings {
         let sources = bindings.map { id, binding -> Observation in
             let local = binding.config.localPosition
             let world = binding.root?.convert(position: local, to: nil)
+            let lumens = (binding.light as? PointLight)?.light.intensity ?? (binding.light as? SpotLight)?.light.intensity ?? 0
+            let searchlight = binding.beamJoint != nil
             return .init(instanceID: id, assetID: binding.config.assetID, localPosition: [local.x, local.y, local.z],
                          worldPosition: world.map { [$0.x, $0.y, $0.z] }, active: binding.light != nil,
-                         lumens: binding.light?.light.intensity ?? 0, radiusMeters: binding.config.radiusMeters,
-                         reason: binding.rejection ?? (binding.light == nil ? "Disabled, zero profile, budget/distance limit, or awaiting camera sample" : nil))
+                         lumens: lumens, radiusMeters: binding.config.radiusMeters,
+                         reason: binding.rejection ?? (binding.light == nil ? "Disabled, zero profile, budget/distance limit, or awaiting camera sample" : nil),
+                         beamVisible: searchlight ? binding.beamVisible : nil,
+                         // Copy twice a few seconds apart: a changing yaw proves the joint pose is live.
+                         beamYawDegrees: searchlight ? binding.beamYawDegrees : nil)
         }.sorted { $0.instanceID.uuidString < $1.instanceID.uuidString }
         let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         return String(decoding: try encoder.encode(Report(enabled: enabled, budget: budget, active: activeCount,
-            rendering: "Debug AR point-light experiment; iPhone appearance/performance pending. Camera pixels are not illuminated. Lighthouse animated spotlight is blocked.", sources: sources)), as: UTF8.self)
+            rendering: "Debug AR point-light experiment; iPhone appearance/performance pending. Camera pixels are not illuminated. Lighthouse spotlight follows the evaluated searchBeam joint (072E.1).", sources: sources)), as: UTF8.self)
     }
 }
 #endif

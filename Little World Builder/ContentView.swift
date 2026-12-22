@@ -169,22 +169,7 @@ private struct SceneLightingControl: View {
                 }
             }
             Button("Warm Test (Debug)") { lighting.apply(.warmTest) }
-            Toggle("Preview Architectural Illumination (Debug)", isOn: Binding(
-                get: { lighting.architecturalPreviewEnabled },
-                set: { lighting.setArchitecturalPreview($0) }))
-            Toggle("Preview Natural & Magical Illumination (Debug)", isOn: Binding(
-                get: { lighting.naturalPreviewEnabled },
-                set: { lighting.setNaturalPreview($0) }))
-            Button("Copy Natural & Magical Runtime Report (Debug)") {
-                if let report = try? worldManager.environmentalMaterials.naturalReport() {
-                    UIPasteboard.general.string = report
-                }
-            }
-            Button("Copy Architectural Runtime Report (Debug)") {
-                if let report = try? worldManager.environmentalMaterials.architecturalReport() {
-                    UIPasteboard.general.string = report
-                }
-            }
+            // Architectural/natural previews retired: all 16 mappings are production (072D.3).
 #endif
         } label: {
             Text("Lighting: \(selection)" + architecturalLabel)
