@@ -581,6 +581,77 @@ final class Little_World_BuilderTests: XCTestCase {
     }
     private var root: URL { URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent() }
 
+    @MainActor
+    private func weatherSession(_ values: [Double] = [0.99]) -> (WeatherController, SceneLightingController) {
+        var queue = values
+        let weather = WeatherController(random: { queue.count > 1 ? queue.removeFirst() : (queue.first ?? 0.99) })
+        let lighting = SceneLightingController(); lighting.beginSession(); lighting.apply(.manual(.day))
+        weather.beginSession(lighting: lighting)
+        return (weather, lighting)
+    }
+
+    @MainActor
+    func testWeatherFadesLightingAndClearRestoresProfile() {
+        let (weather, lighting) = weatherSession()
+        XCTAssertEqual(lighting.weatherModifier, .none)
+        weather.setMode(.manual(.storm))
+        XCTAssertEqual(weather.modifier, .none) // Fade starts from the current look.
+        weather.tick(2)
+        XCTAssertEqual(weather.modifier.lightScale, (1 + WeatherState.storm.modifier.lightScale) / 2, accuracy: 0.0001)
+        weather.tick(0.5); weather.tick(0.5); weather.tick(0.5); weather.tick(0.5)
+        XCTAssertEqual(lighting.weatherModifier, WeatherState.storm.modifier)
+        weather.setMode(.manual(.clear)); for _ in 0..<10 { weather.tick(0.5) }
+        XCTAssertEqual(lighting.weatherModifier, .none)
+    }
+
+    @MainActor
+    func testWeatherEffectTogglesGateDimmingAndPauseFreezesTime() {
+        let (weather, lighting) = weatherSession()
+        weather.setEffect(.clouds, enabled: false)
+        weather.setMode(.manual(.rain)); for _ in 0..<10 { weather.tick(0.5) }
+        XCTAssertEqual(lighting.weatherModifier, .none)
+        weather.setEffect(.clouds, enabled: true)
+        weather.setPaused(true); weather.tick(0.5)
+        XCTAssertEqual(lighting.weatherModifier, .none)
+        weather.setPaused(false); for _ in 0..<10 { weather.tick(0.5) }
+        XCTAssertEqual(lighting.weatherModifier, WeatherState.rain.modifier)
+    }
+
+    @MainActor
+    func testRareEventsRollTenPercentOnlyWhenEligible() {
+        // 0.05 < 10%: tornado is the only event eligible for Storm.
+        let (weather, _) = weatherSession([0.05, 0.0])
+        weather.setMode(.manual(.storm))
+        XCTAssertEqual(weather.activeEvent, .tornado)
+        for _ in 0..<41 { weather.tick(0.5) }
+        XCTAssertNil(weather.activeEvent) // 20 s duration.
+        // 0.2 >= 10%: no event.
+        let (unlucky, _) = weatherSession([0.2])
+        unlucky.setMode(.manual(.storm)); XCTAssertNil(unlucky.activeEvent)
+        // Rainbow needs daytime and rain ending.
+        XCTAssertTrue(RareWeatherEvent.rainbow.isEligible(from: .rain, to: .clear, isNight: false))
+        XCTAssertFalse(RareWeatherEvent.rainbow.isEligible(from: .rain, to: .clear, isNight: true))
+        XCTAssertFalse(RareWeatherEvent.rainbow.isEligible(from: .clear, to: .cloudy, isNight: false))
+        XCTAssertTrue(RareWeatherEvent.northernLights.isEligible(from: .cloudy, to: .snow, isNight: true))
+        XCTAssertFalse(RareWeatherEvent.northernLights.isEligible(from: .cloudy, to: .clear, isNight: false))
+        // Disabled rare events never roll.
+        let (off, _) = weatherSession([0.0, 0.0]); off.setRareEventsEnabled(false)
+        off.setMode(.manual(.storm)); XCTAssertNil(off.activeEvent)
+    }
+
+    @MainActor
+    func testAutoWeatherChangesAfterSpellAndSessionEndResets() {
+        let (weather, lighting) = weatherSession([0.99, 0.0])
+        weather.setMode(.automatic)
+        XCTAssertEqual(weather.state, .fog) // Highest roll lands on the last weighted state.
+        for _ in 0..<241 { weather.tick(0.5) } // Minimum 120 s spell.
+        XCTAssertEqual(weather.state, .clear)
+        weather.endSession()
+        XCTAssertEqual(weather.mode, .manual(.clear)); XCTAssertNil(weather.activeEvent)
+        XCTAssertEqual(lighting.weatherModifier, .none)
+        weather.setMode(.manual(.storm)); XCTAssertEqual(weather.state, .clear) // Inactive session ignored.
+    }
+
     func testCatalogThumbnailsDecodeDownsampledForCards() throws {
         for entry in try manifest() {
             let url = root.appendingPathComponent("Thumbnails/\(entry.thumbnailFileName)")

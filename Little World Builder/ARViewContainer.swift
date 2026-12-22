@@ -21,8 +21,12 @@ struct ARViewContainer: UIViewRepresentable {
         placementSettings.resetPendingHeight()
         let view = CustomARView(frame:.zero,sessionSettings:sessionSettings,worldManager:worldManager)
         sceneManager.lighting.bind(to: view)
+        sceneManager.weather.beginSession(lighting: sceneManager.lighting)
         sceneManager.arView=view
-        placementSettings.sceneObserver=view.scene.subscribe(to:SceneEvents.Update.self) { _ in self.updateScene(for:view) }
+        placementSettings.sceneObserver=view.scene.subscribe(to:SceneEvents.Update.self) { event in
+            sceneManager.weather.tick(event.deltaTime)
+            self.updateScene(for:view)
+        }
         return view
     }
     func updateUIView(_ uiView: CustomARView, context: Context) {}
@@ -281,6 +285,7 @@ struct ARViewContainer: UIViewRepresentable {
 @MainActor
 final class SceneManager: ObservableObject {
     let lighting = SceneLightingController()
+    let weather = WeatherController()
 #if DEBUG
     let materialReports = RuntimeMaterialReports()
 #endif

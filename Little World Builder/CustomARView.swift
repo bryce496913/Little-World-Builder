@@ -377,6 +377,15 @@ final class SceneLightingController: ObservableObject {
     private var clockTimer: AnyCancellable?
     private var clockObservers: [AnyCancellable] = []
     var isObservingClock: Bool { clockTimer != nil }
+    /// Weather adjusts the active profile; it never replaces it and has no effect under Default.
+    private(set) var weatherModifier: WeatherModifier = .none
+    var isNight: Bool { (resolvedProfile?.intensity ?? 1000) < 400 }
+
+    func applyWeather(_ modifier: WeatherModifier) {
+        guard modifier != weatherModifier else { return }
+        weatherModifier = modifier
+        updateLight()
+    }
 
     init(now: @escaping () -> Date = Date.init,
          calendar: @escaping () -> Calendar = { Calendar.autoupdatingCurrent },
@@ -451,7 +460,7 @@ final class SceneLightingController: ObservableObject {
         sceneLight?.removeFromParent(); sceneLight = nil
         restoreEnvironment()
         arView = nil; originalEnvironmentIntensity = nil; worldAnchor = nil
-        configuration = .default; resolvedProfile = nil
+        configuration = .default; resolvedProfile = nil; weatherModifier = .none
 #if DEBUG
         architecturalPreviewEnabled = false
         naturalPreviewEnabled = false
@@ -488,6 +497,7 @@ final class SceneLightingController: ObservableObject {
         }
         if let arView, let originalEnvironmentIntensity {
             arView.environment.lighting.intensityExponent = originalEnvironmentIntensity + profile.environmentOffset
+                + weatherModifier.environmentOffset
         }
         guard let worldAnchor else { sceneLight?.removeFromParent(); return }
         let light: DirectionalLight
@@ -502,8 +512,227 @@ final class SceneLightingController: ObservableObject {
         }
         light.light.color = UIColor(red: CGFloat(profile.color.x), green: CGFloat(profile.color.y),
                                     blue: CGFloat(profile.color.z), alpha: 1)
-        light.light.intensity = profile.intensity
+        light.light.intensity = profile.intensity * weatherModifier.lightScale
         if light.parent !== worldAnchor { worldAnchor.addChild(light) }
+    }
+}
+
+// MARK: - Weather (Phase 1: controller, controls and lighting adjustment; no visuals yet)
+
+enum WeatherState: String, CaseIterable, Identifiable {
+    case clear = "Clear", cloudy = "Cloudy", rain = "Rain", storm = "Storm", snow = "Snow", fog = "Fog"
+    var id: Self { self }
+    /// Effect whose toggle gates this state's sky dimming.
+    var dimmingEffect: WeatherEffect? {
+        switch self {
+        case .clear: return nil
+        case .cloudy, .rain, .snow: return .clouds
+        case .storm: return .stormClouds
+        case .fog: return .fog
+        }
+    }
+    /// Toy-style, gentle values: weather adjusts the time-of-day light, it never darkens it fully.
+    var modifier: WeatherModifier {
+        switch self {
+        case .clear: return .none
+        case .cloudy: return .init(lightScale: 0.8, environmentOffset: -0.2)
+        case .rain: return .init(lightScale: 0.65, environmentOffset: -0.4)
+        case .storm: return .init(lightScale: 0.45, environmentOffset: -0.7)
+        case .snow: return .init(lightScale: 0.85, environmentOffset: -0.1)
+        case .fog: return .init(lightScale: 0.75, environmentOffset: -0.3)
+        }
+    }
+    /// Relative Auto weights for fictional weather.
+    var autoWeight: Double {
+        switch self {
+        case .clear: return 35
+        case .cloudy: return 25
+        case .rain: return 15
+        case .fog: return 10
+        case .snow: return 8
+        case .storm: return 7
+        }
+    }
+}
+
+enum WeatherEffect: String, CaseIterable, Identifiable {
+    case rain = "Rain", snow = "Snow", clouds = "Clouds", stormClouds = "Storm Clouds", lightning = "Lightning", fog = "Low Fog"
+    var id: Self { self }
+}
+
+enum RareWeatherEvent: String, CaseIterable, Identifiable {
+    case rainbow = "Rainbow", northernLights = "Northern Lights", tornado = "Tornado"
+    var id: Self { self }
+    var duration: TimeInterval {
+        switch self {
+        case .rainbow: return 45
+        case .northernLights: return 90
+        case .tornado: return 20
+        }
+    }
+    func isEligible(from previous: WeatherState, to next: WeatherState, isNight: Bool) -> Bool {
+        switch self {
+        case .rainbow: return !isNight && [.rain, .storm].contains(previous) && [.clear, .cloudy].contains(next)
+        case .northernLights: return isNight && [.clear, .snow].contains(next)
+        case .tornado: return next == .storm
+        }
+    }
+}
+
+struct WeatherModifier: Equatable {
+    var lightScale: Float
+    var environmentOffset: Float
+    static let none = Self(lightScale: 1, environmentOffset: 0)
+    func interpolated(to b: Self, fraction t: Float) -> Self {
+        let t = min(1, max(0, t))
+        return .init(lightScale: lightScale + (b.lightScale - lightScale) * t,
+                     environmentOffset: environmentOffset + (b.environmentOffset - environmentOffset) * t)
+    }
+}
+
+/// Single weather owner. No timers of its own: `tick` is driven by the builder's existing scene update.
+/// Session-only: nothing is saved to worlds or preferences.
+@MainActor
+final class WeatherController: ObservableObject {
+    enum Mode: Equatable { case automatic, manual(WeatherState) }
+    static let rareEventChance = 0.10
+    static let transitionDuration: TimeInterval = 4
+    static let autoSpell: ClosedRange<TimeInterval> = 120...300
+
+    @Published private(set) var mode: Mode = .manual(.clear)
+    @Published private(set) var state: WeatherState = .clear
+    @Published private(set) var enabledEffects = Set(WeatherEffect.allCases)
+    @Published private(set) var rareEventsEnabled = true
+    @Published private(set) var isPaused = false
+    @Published private(set) var activeEvent: RareWeatherEvent?
+    @Published private(set) var modifier: WeatherModifier = .none
+
+    private(set) var isSessionActive = false
+    private var transitionFrom: WeatherModifier = .none
+    private var transitionElapsed: TimeInterval = transitionDuration
+    private var spellRemaining: TimeInterval = 0
+    private var eventRemaining: TimeInterval = 0
+    private let random: () -> Double
+    private weak var lighting: SceneLightingController?
+
+    init(random: @escaping () -> Double = { Double.random(in: 0..<1) }) { self.random = random }
+
+    func beginSession(lighting: SceneLightingController?) {
+        endSession()
+        isSessionActive = true
+        self.lighting = lighting
+        publishModifier()
+    }
+
+    func endSession() {
+        isSessionActive = false
+        lighting?.applyWeather(.none); lighting = nil
+        mode = .manual(.clear); state = .clear; enabledEffects = Set(WeatherEffect.allCases)
+        rareEventsEnabled = true; isPaused = false; activeEvent = nil; modifier = .none
+        transitionFrom = .none; transitionElapsed = Self.transitionDuration; spellRemaining = 0; eventRemaining = 0
+    }
+
+    func setMode(_ newMode: Mode) {
+        guard isSessionActive else { return }
+        mode = newMode
+        switch newMode {
+        case .manual(let target): change(to: target)
+        case .automatic: change(to: nextAutoState()); spellRemaining = nextSpell()
+        }
+    }
+
+    func setEffect(_ effect: WeatherEffect, enabled: Bool) {
+        guard isSessionActive else { return }
+        if enabled { enabledEffects.insert(effect) } else { enabledEffects.remove(effect) }
+        beginTransition()
+    }
+
+    func setRareEventsEnabled(_ enabled: Bool) {
+        guard isSessionActive else { return }
+        rareEventsEnabled = enabled
+        if !enabled { endEvent() }
+    }
+
+    /// Freezes weather time: transitions, Auto spells and rare-event timers hold.
+    func setPaused(_ paused: Bool) {
+        guard isSessionActive else { return }
+        isPaused = paused
+    }
+
+    /// Called every frame by the existing SceneEvents.Update subscription.
+    func tick(_ deltaTime: TimeInterval) {
+        guard isSessionActive, !isPaused, deltaTime.isFinite, deltaTime > 0 else { return }
+        let dt = min(deltaTime, 0.5) // A stalled frame must not skip whole spells.
+        if transitionElapsed < Self.transitionDuration {
+            transitionElapsed = min(Self.transitionDuration, transitionElapsed + dt)
+            publishModifier()
+        }
+        if activeEvent != nil {
+            eventRemaining -= dt
+            if eventRemaining <= 0 { endEvent() }
+        }
+        if mode == .automatic {
+            spellRemaining -= dt
+            if spellRemaining <= 0 { change(to: nextAutoState()); spellRemaining = nextSpell() }
+        }
+    }
+
+#if DEBUG
+    func previewEvent(_ event: RareWeatherEvent) {
+        guard isSessionActive else { return }
+        activeEvent = event; eventRemaining = event.duration
+    }
+#endif
+
+    /// The weather's current target, honouring effect toggles.
+    var targetModifier: WeatherModifier {
+        guard let effect = state.dimmingEffect, enabledEffects.contains(effect) else { return .none }
+        return state.modifier
+    }
+
+    private func change(to next: WeatherState) {
+        let previous = state
+        guard next != previous else { return }
+        state = next
+        beginTransition()
+        endEvent()
+        rollRareEvent(from: previous, to: next)
+    }
+
+    private func rollRareEvent(from previous: WeatherState, to next: WeatherState) {
+        guard rareEventsEnabled else { return }
+        let night = lighting?.isNight ?? false
+        let eligible = RareWeatherEvent.allCases.filter { $0.isEligible(from: previous, to: next, isNight: night) }
+        guard !eligible.isEmpty, random() < Self.rareEventChance else { return }
+        let index = min(eligible.count - 1, Int(random() * Double(eligible.count)))
+        activeEvent = eligible[index]; eventRemaining = eligible[index].duration
+    }
+
+    private func endEvent() { activeEvent = nil; eventRemaining = 0 }
+
+    private func beginTransition() {
+        transitionFrom = modifier; transitionElapsed = 0
+        publishModifier()
+    }
+
+    private func publishModifier() {
+        let t = Float(transitionElapsed / Self.transitionDuration)
+        modifier = transitionFrom.interpolated(to: targetModifier, fraction: t)
+        lighting?.applyWeather(modifier)
+    }
+
+    private func nextAutoState() -> WeatherState {
+        let total = WeatherState.allCases.reduce(0) { $0 + $1.autoWeight }
+        var pick = random() * total
+        for candidate in WeatherState.allCases {
+            pick -= candidate.autoWeight
+            if pick < 0 { return candidate }
+        }
+        return .clear
+    }
+
+    private func nextSpell() -> TimeInterval {
+        Self.autoSpell.lowerBound + random() * (Self.autoSpell.upperBound - Self.autoSpell.lowerBound)
     }
 }
 

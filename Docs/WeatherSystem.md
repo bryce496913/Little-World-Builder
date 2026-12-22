@@ -82,3 +82,27 @@ directly.
 
 Before Phase 2, check performance on iPhone with every effect on, using the scene from
 `BuilderPerformanceBaseline.md`.
+
+## Phase 1 implementation notes
+
+- `WeatherController` (in `CustomARView.swift`, next to the lighting controller) lives on `SceneManager`. It is
+  started in `ARViewContainer.makeUIView` and ended on builder exit.
+- It has no timer of its own: `tick(deltaTime)` runs from the existing `SceneEvents.Update` subscription. Frame
+  steps are capped at 0.5 s, so a stall can't skip a whole Auto spell.
+- **Lighting:** `SceneLightingController.applyWeather` multiplies the light intensity and offsets the virtual
+  environment intensity. It is gentle (storm: light × 0.45). Under **Default** lighting there is no profile, so
+  weather changes nothing.
+- **Dimming toggles:** Cloudy, Rain and Snow dim only when **Clouds** is on. Storm dims only when **Storm Clouds**
+  is on, and Fog only when **Low Fog** is on. Rain, Snow and Lightning toggles take effect in Phases 2 and 3.
+- **Night:** for rare events, night means the resolved light intensity is below 400 (Night, or Auto lighting late
+  evening). Northern lights duration is 90 s.
+- **Auto:** weighted Clear 35, Cloudy 25, Rain 15, Fog 10, Snow 8, Storm 7, with spells of 120–300 s.
+- **Menu:** Weather menu under Lighting, with Auto, the six states, effect toggles, Rare Events, Pause Weather, and
+  Debug-only Preview Event. The label shows the active rare event; it has no visual until Phase 4.
+
+### iPhone checks (Phase 1)
+1. Lighting set to Day: pick Storm. The scene dims smoothly over about 4 s, and Clear brightens it back.
+2. Turn Storm Clouds off during Storm: brightness returns. Turn it on, then Pause Weather: the fade holds.
+3. Default lighting: weather causes no change.
+4. Auto: the label changes state after a few minutes. Leave and re-enter: weather is back to Clear and toggles are on.
+5. Debug Preview Event: the label shows the event and clears after its duration.
