@@ -1,6 +1,7 @@
 import SwiftUI
 import RealityKit
 import Combine
+import ImageIO
 
 enum ModelCategory: String, CaseIterable, Codable {
     case land, water, trees, plants, creatures, vehicles, structures, decor, misc
@@ -144,10 +145,24 @@ final class Model: ObservableObject, Identifiable {
         return SIMD2(geometry.normalizedBounds.extents.x, geometry.normalizedBounds.extents.z)
     }
 
+    /// 072F: catalog cards draw at most 92 pt. Decode straight to ~3x that size with ImageIO instead of
+    /// decoding the full 800–1254 px PNG (up to ~6 MiB of pixels each, ~262 MiB for the whole catalog).
+    static let thumbnailMaxPixelSize = 300
+    static func downsampledImage(at url: URL, maxPixelSize: Int = thumbnailMaxPixelSize) -> UIImage? {
+        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions) else { return nil }
+        let options = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                       kCGImageSourceShouldCacheImmediately: true,
+                       kCGImageSourceCreateThumbnailWithTransform: true,
+                       kCGImageSourceThumbnailMaxPixelSize: maxPixelSize] as CFDictionary
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
+        return UIImage(cgImage: image)
+    }
+
     static func loadThumbnail(fileName: String, assetID: String, bundle: Bundle = .main) -> UIImage {
         let file = fileName as NSString
         if let url = bundle.url(forResource: file.deletingPathExtension, withExtension: file.pathExtension, subdirectory: "Thumbnails"),
-           let image = UIImage(contentsOfFile: url.path) { return image }
+           let image = downsampledImage(at: url) { return image }
         print("Thumbnail Error: missing or invalid Thumbnails/\(fileName) for asset \(assetID).")
         return UIImage(systemName: "photo") ?? UIImage()
     }

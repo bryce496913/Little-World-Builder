@@ -580,6 +580,16 @@ final class Little_World_BuilderTests: XCTestCase {
         XCTAssertNil(try JSONDecoder().decode(SavedWorld.self, from: json).gridConfiguration)
     }
     private var root: URL { URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent() }
+
+    func testCatalogThumbnailsDecodeDownsampledForCards() throws {
+        for entry in try manifest() {
+            let url = root.appendingPathComponent("Thumbnails/\(entry.thumbnailFileName)")
+            let image = try XCTUnwrap(Model.downsampledImage(at: url), entry.id)
+            let cg = try XCTUnwrap(image.cgImage)
+            XCTAssertLessThanOrEqual(max(cg.width, cg.height), Model.thumbnailMaxPixelSize, entry.id)
+            XCTAssertGreaterThanOrEqual(max(cg.width, cg.height), 276, "\(entry.id): must stay sharp at 92 pt @3x")
+        }
+    }
     private func manifest() throws -> [AssetManifestEntry] { try AssetManifestLoader.decode(Data(contentsOf:root.appendingPathComponent("Little World Builder/AssetManifest.json"))) }
 
     func testManifestIsCompleteUniqueAndValid() throws {
