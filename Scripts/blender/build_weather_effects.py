@@ -183,18 +183,23 @@ def clouds():
     build("weather_cloud", "drift", 1440, ps, mesh, lambda: material("Cloud", (0.97, 0.97, 1.0)), orbit("r", turns=1))
 
 
-# --- Fog: 60 small soft low-poly puffs hugging the ground, drifting, 30 s loop ---------------------
-# v2 (after iPhone review): the first version's 10 large flat discs read as solid grey slabs once scaled.
+# --- Fog v3: a low mist bank, densest at the ground and thinning upward (reference from Bryce) ---------
+# 3 bands of wide, very flat overlapping puffs: many low, fewer mid, few high. The app renders them unlit white
+# at low opacity, so overlap (not shading) builds density near the ground. 30 s drift loop.
 def fog():
     random.seed(4)
-    ps = [{"rest": (x, y, z), "phase": random.random(), "r": random.uniform(.02, .06), "frames": 720,
-           "size": random.uniform(.025, .045)} for x, y, z in area(60, 0.01, 0.03, extent=0.48)]
+    bands = ((55, 0.004, 0.02, 0.07, 0.12), (35, 0.03, 0.05, 0.06, 0.10), (20, 0.06, 0.09, 0.05, 0.08))
+    ps = []
+    for count, z_lo, z_hi, r_lo, r_hi in bands:
+        for x, y, z in area(count, z_lo, z_hi, extent=0.5):
+            ps.append({"rest": (x, y, z), "phase": random.random(), "r": random.uniform(.02, .05),
+                       "frames": 720, "size": random.uniform(r_lo, r_hi)})
     def mesh(i, p):
-        bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=p["size"])
-        obj = bpy.context.active_object; obj.scale = (1.4, 1.0, 0.45)
+        bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2, radius=p["size"])
+        obj = bpy.context.active_object; obj.scale = (1.3, 1.0, 0.28)
         return obj
-    build("weather_fog", "drift", 720, ps, mesh, lambda: material("Fog", (0.93, 0.95, 0.98), alpha=0.4),
-          orbit("r", turns=1, bob=0.004))
+    build("weather_fog", "drift", 720, ps, mesh, lambda: material("Fog", (1, 1, 1), alpha=0.2),
+          orbit("r", turns=1, bob=0.003))
 
 
 if __name__ == "__main__":

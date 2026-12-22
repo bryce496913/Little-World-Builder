@@ -572,7 +572,7 @@ enum WeatherEffect: String, CaseIterable, Identifiable {
     /// so translucency comes from OpacityComponent.
     var maxOpacity: Float {
         switch self {
-        case .fog: return 0.5
+        case .fog: return 1 // Per-puff translucency comes from the mist material below.
         case .rain: return 0.8
         default: return 1
         }
@@ -871,10 +871,26 @@ final class WeatherVisuals {
         entity.name = "weather-\(effect.rawValue)"
         entity.components.set(NonSelectableComponent())
         entity.isEnabled = false
+        if effect == .fog { Self.applyMistMaterial(to: entity) }
         root.addChild(entity); entities[effect] = entity
         // Each clip is authored as a seamless loop.
         controllers[effect] = entity.availableAnimations.map { entity.playAnimation($0.repeat()) }
         apply(lastWeights, paused: paused)
+    }
+
+    /// Fog v3: unlit, faint white puffs. Overlap builds density near the ground; no grey shading.
+    static let mistOpacity: Float = 0.16
+    static func applyMistMaterial(to entity: Entity) {
+        var mist = UnlitMaterial(color: .white)
+        mist.blending = .transparent(opacity: .init(floatLiteral: mistOpacity))
+        var stack: [Entity] = [entity]
+        while let next = stack.popLast() {
+            if var model = next.components[ModelComponent.self] {
+                model.materials = Array(repeating: mist, count: max(1, model.materials.count))
+                next.components.set(model)
+            }
+            stack.append(contentsOf: next.children)
+        }
     }
 
     /// Centre the 1 m footprint on the placed content and scale to cover it.

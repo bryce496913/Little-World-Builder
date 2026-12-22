@@ -120,7 +120,7 @@ from code. There's no hand-modelled source.
 | `weather_rain` | `weather_rain_fall` | 1 s (24 f) | 90 short pale-blue drops (2 cm) falling 0.9 m |
 | `weather_snow` | `weather_snow_fall` | 8 s | 70 chunky white low-poly flakes with a gentle wobble |
 | `weather_cloud` | `weather_cloud_drift` | 60 s | 5 puffy clouds circling slowly at about 1.05 m |
-| `weather_fog` | `weather_fog_drift` | 30 s | v2: 60 small soft flattened puffs, 1–3 cm above ground |
+| `weather_fog` | `weather_fog_drift` | 30 s | v3: mist bank of 110 wide flat puffs in 3 bands (dense low, thin high), up to ~9 cm |
 
 **Rig and export:**
 - One joined mesh with one bone per particle and rigid weights.
@@ -161,3 +161,6 @@ rain materials, and the look and scale in AR.
 - **Rain:** drops too long. Shortened from 4.5 cm to 2 cm.
 - **Fog:** read as large solid grey slabs, because the USD material alpha didn't survive. Rebuilt as 60 small soft
   puffs. Translucency now comes from `OpacityComponent`: fog capped at 0.5 opacity, rain at 0.8.
+- **Fog v3:** Bryce supplied a reference of a soft white mist bank, densest at the ground with objects showing
+  through. Fog is now 3 bands of wide, very flat, overlapping puffs (55 low, 35 mid, 20 high). The app renders them
+  with an unlit white material at 0.16 opacity, so overlap builds density near the ground with no grey shading.
