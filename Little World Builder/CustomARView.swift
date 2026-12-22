@@ -958,8 +958,9 @@ final class WeatherVisuals {
         entity.name = "weather-event-\(event.rawValue)"; entity.components.set(NonSelectableComponent())
         entity.isEnabled = false
         switch event {
-        case .rainbow: Self.applyGlow(to: entity, opacity: 0.75, colour: nil)       // keeps each band's colour
-        case .northernLights: Self.applyGlow(to: entity, opacity: 0.35, colour: UIColor(red: 0.3, green: 1, blue: 0.6, alpha: 1))
+        case .rainbow: Self.applyGlow(to: entity, opacity: 0.4, colour: nil) // keeps each band's colour; soft after review
+        // v3: each ray blends authored colours (lime/green -> teal/indigo -> magenta/violet/rose); keep them all.
+        case .northernLights: Self.applyGlow(to: entity, opacity: 0.38, colour: nil)
         case .tornado: break
         }
         root.addChild(entity); eventEntities[event] = entity

@@ -205,7 +205,7 @@ Storm clouds have a zero seam and full skinning. Both previews were checked by e
 | Asset | Clip | Content |
 | --- | --- | --- |
 | `weather_rainbow` | none (static) | Six-band toy arc, 0.55 m radius, standing across the island |
-| `weather_aurora` | `weather_aurora_shimmer`, 12 s loop | Three curtains of 36 thin tapered rays at about 1.15–1.45 m. Ray heights undulate along each curtain, and a sway wave travels along it |
+| `weather_aurora` | `weather_aurora_shimmer`, 12 s loop | v3: five curtains of 34 tapered rays at about 1.1–1.5 m. Each ray blends four colours, lime/green at the base through teal/indigo to violet, magenta or rose at the top. Rays rise, fall, stretch and sway in a wave along each curtain |
 | `weather_tornado` | `weather_tornado_spin`, 1.5 s loop | Funnel of 12 lumpy grey rings, narrow at the ground, writhing |
 
 Loops have zero seams and full skinning. The aurora's first version read as boxy panels and was redone as
@@ -215,8 +215,8 @@ tapered rays before delivery. All three were previewed by eye.
 - Each event fades in over 3 s and out over its last 3 s. Durations: rainbow 45 s, northern lights 90 s,
   tornado 20 s.
 - The rainbow and the northern lights are drawn unlit and translucent, so they glow in any lighting:
-  - rainbow: 0.75 opacity, keeping each band's colour;
-  - northern lights: 0.35 opacity, aurora green; overlapping rays brighten.
+  - rainbow: 0.4 opacity, keeping each band's colour;
+  - northern lights: 0.38 opacity, keeping every colour; overlapping rays brighten.
 - The tornado keeps its shaded material and wanders on a 0.25 m circle around the island while its clip spins.
 - Pause Weather holds the event, its fade and its animation. Turning Rare Events off ends the event at once.
 - Debug **Preview Event** shows any event immediately, for testing. Tornado spinning nearby props in place is Phase 5.
@@ -228,3 +228,11 @@ tapered rays before delivery. All three were previewed by eye.
 4. Pause Weather during an event: it holds. Rare Events off: it ends. Events can't be selected and don't block placing.
 5. Natural rolls: with Auto on for a while, events should appear only rarely, and only where they fit
    (rainbow after rain in daytime, northern lights at night, tornado in a storm).
+
+### Phase 4 review (Bryce)
+- **Rainbow:** too solid. Opacity lowered from 0.75 to 0.4.
+- **Northern lights:** asked for rise-and-fall motion, purples, reds and varied greens, and a "magical" feel even
+  if it's more detailed than the other effects. These came with three photo references. Rebuilt as v3:
+  - five curtains of multi-colour rays (`build()` now accepts per-mesh materials);
+  - vertical bob, plus a 0.65–1.35× stretch pulse, travelling along each curtain;
+  - unlit translucent glow that keeps each colour.

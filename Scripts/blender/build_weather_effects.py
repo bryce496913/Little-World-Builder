@@ -37,7 +37,7 @@ def build(asset_id, clip, frames, particles, make_mesh, mat, keyframes, seed=7):
     """particles: list of per-particle params; make_mesh(i, p) adds one mesh object at the origin;
     keyframes(pose_bone, i, p) keys the bone's location/scale over [0, frames]."""
     scene = reset()
-    mat = mat()
+    mat = mat()  # None: make_mesh assigns its own (multi-colour) materials
     random.seed(seed)
     scene.frame_start, scene.frame_end = 0, frames
     arm_data = bpy.data.armatures.new(asset_id + "_rig")
@@ -60,7 +60,8 @@ def build(asset_id, clip, frames, particles, make_mesh, mat, keyframes, seed=7):
         bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
         group = obj.vertex_groups.new(name=names[i])
         group.add(list(range(len(obj.data.vertices))), 1.0, "REPLACE")
-        obj.data.materials.clear(); obj.data.materials.append(mat)
+        if mat is not None:
+            obj.data.materials.clear(); obj.data.materials.append(mat)
         parts.append(obj)
     bpy.ops.object.select_all(action="DESELECT")
     for o in parts: o.select_set(True)
@@ -105,7 +106,9 @@ HIDDEN = 0.001  # USD export drops frames whose joint matrix is singular, so nev
 def key(pb, frame, offset, scale):
     """offset is in armature space; pose location is bone-local (bones point +Z, so convert)."""
     from mathutils import Vector
-    pb.location = pb.bone.matrix_local.to_3x3().inverted() @ Vector(offset); pb.scale = (max(scale, HIDDEN),) * 3
+    pb.location = pb.bone.matrix_local.to_3x3().inverted() @ Vector(offset)
+    # Scale may be a bone-local (x, y, z) tuple; bones point up, so local y is height.
+    pb.scale = tuple(max(v, HIDDEN) for v in scale) if isinstance(scale, tuple) else (max(scale, HIDDEN),) * 3
     pb.keyframe_insert("location", frame=frame); pb.keyframe_insert("scale", frame=frame)
 
 
@@ -272,30 +275,56 @@ def _export_static(asset_id):
 # --- Northern lights (rare event): 3 tall wavy curtains high in the sky (~1.15-1.45 m), 12 s loop ----------------
 # Each curtain is a strip of 16 panels; each panel's bone sways sideways with a phase that travels along the strip.
 def aurora():
-    # v2: thin overlapping streaks whose heights and tops undulate along each curtain, so the unlit translucent
-    # overlap reads as glowing rays rather than boxes.
+    # v3 (Bryce's references): 5 curtains of rays that blend lime/green at the base through teal or blue-violet
+    # to magenta, violet or rose at the top. Rays rise and fall and stretch in a wave that travels along each
+    # curtain. The app draws every material unlit and translucent, so overlap glows.
     random.seed(6)
+    palette = {"lime": (0.62, 1.0, 0.32), "green": (0.18, 1.0, 0.55), "teal": (0.2, 0.85, 0.9),
+               "indigo": (0.45, 0.45, 1.0), "magenta": (1.0, 0.12, 0.7), "violet": (0.62, 0.22, 1.0),
+               "rose": (1.0, 0.2, 0.38)}
+    curtains = (  # (y, base height, ray height, colours bottom->top)
+        (-0.32, 1.15, 0.30, ("lime", "green", "violet", "magenta")),
+        (-0.14, 1.22, 0.36, ("green", "teal", "indigo", "violet")),
+        (0.04, 1.18, 0.32, ("lime", "green", "magenta", "rose")),
+        (0.2, 1.26, 0.38, ("green", "teal", "violet", "magenta")),
+        (0.36, 1.14, 0.28, ("lime", "green", "indigo", "violet")))
     ps = []
-    for c, (y0, z0, h) in enumerate(((-0.25, 1.2, 0.22), (0.0, 1.28, 0.28), (0.25, 1.18, 0.2))):
-        for k in range(36):
-            x = -0.62 + k * 0.035
-            wave = 0.6 + 0.4 * math.sin(k * 0.45 + c * 1.7)
-            ps.append({"rest": (x, y0 + 0.06 * math.sin(k * 0.3 + c), z0 + 0.03 * math.sin(k * 0.5 + c)),
-                       "phase": (k / 36 + c / 3) % 1, "frames": 288,
-                       "h": h * wave * random.uniform(0.75, 1.15), "w": random.uniform(0.02, 0.045), "amp": 0.05})
+    for c, (y0, z0, h, colours) in enumerate(curtains):
+        for k in range(34):
+            x = -0.62 + k * 0.0375
+            wave = 0.55 + 0.45 * math.sin(k * 0.42 + c * 1.9)
+            ps.append({"rest": (x, y0 + 0.07 * math.sin(k * 0.28 + c * 1.3), z0 + 0.04 * math.sin(k * 0.5 + c)),
+                       "phase": (k / 34 + c / 5) % 1, "frames": 288, "colours": colours,
+                       "h": h * wave * random.uniform(0.8, 1.15), "w": random.uniform(0.022, 0.045)})
+    mats = {}
+    def mat_for(name):
+        if name not in mats: mats[name] = material("Aurora_" + name, palette[name], alpha=0.5)
+        return mats[name]
     def mesh(i, p):
-        bpy.ops.mesh.primitive_plane_add(size=1)
-        obj = bpy.context.active_object
-        for v in obj.data.vertices:  # taper toward the top: rays, not slabs
-            if v.co.y > 0: v.co.x *= 0.35
-        obj.rotation_euler = (math.pi / 2, 0, 0); obj.scale = (p["w"], p["h"], 1)
-        return obj
+        segments = []
+        for j, colour in enumerate(p["colours"]):
+            seg_h = p["h"] / 4
+            bpy.ops.mesh.primitive_plane_add(size=1, location=(0, 0, -p["h"] / 2 + seg_h * (j + 0.5)))
+            seg = bpy.context.active_object
+            for v in seg.data.vertices:  # taper upward across the whole ray: rays, not slabs
+                frac = (j + (0.5 + v.co.y)) / 4
+                v.co.x *= 1 - 0.7 * frac
+            seg.rotation_euler = (math.pi / 2, 0, 0); seg.scale = (p["w"], seg_h, 1)
+            bpy.context.view_layer.objects.active = seg
+            bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
+            seg.data.materials.append(mat_for(colour)); segments.append(seg)
+        bpy.ops.object.select_all(action="DESELECT")
+        for o in segments: o.select_set(True)
+        bpy.context.view_layer.objects.active = segments[0]; bpy.ops.object.join()
+        return bpy.context.active_object
     def keys(pb, i, p):
-        steps = 12
+        steps = 16
         for s_ in range(steps + 1):
             t = s_ / steps; a = 2 * math.pi * (t + p["phase"])
-            key(pb, round(t * p["frames"]), (0, p["amp"] * math.sin(a), 0.02 * math.sin(2 * a)), 1)
-    build("weather_aurora", "shimmer", 288, ps, mesh, lambda: material("Aurora", (0.3, 1.0, 0.6), alpha=0.5), keys)
+            # rise/fall, a gentle sideways sway, and a vertical stretch pulse (bone-local y is height)
+            offset = (0.03 * math.sin(a + 1.0), 0.05 * math.sin(a), 0.06 * math.sin(2 * a))
+            key(pb, round(t * p["frames"]), offset, (1, 1 + 0.35 * math.sin(a + 0.6), 1))
+    build("weather_aurora", "shimmer", 288, ps, mesh, lambda: None, keys)
 
 
 # --- Tornado (rare event): toy funnel of 12 lumpy rings, narrow at the ground, writhing on a 1.5 s loop ----------
