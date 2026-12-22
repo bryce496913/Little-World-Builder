@@ -651,6 +651,7 @@ final class WeatherController: ObservableObject {
     /// 0...1 visibility per effect, faded with the same transition as the lighting.
     private(set) var effectWeights: [WeatherEffect: Float] = [:]
     let visuals = WeatherVisuals()
+    let objects = WeatherObjectEffects()
     /// 0...1 brightness of the current lightning flash (double flicker, then fade).
     private(set) var lightningFlash: Float = 0
     private(set) var strikeCount = 0
@@ -676,16 +677,18 @@ final class WeatherController: ObservableObject {
 
     init(random: @escaping () -> Double = { Double.random(in: 0..<1) }) { self.random = random }
 
-    func beginSession(lighting: SceneLightingController?) {
+    func beginSession(lighting: SceneLightingController?, world: WorldManager? = nil) {
         endSession()
         isSessionActive = true
         self.lighting = lighting
+        objects.bind(to: world)
         publishModifier()
     }
 
     func endSession() {
         isSessionActive = false
         lighting?.applyWeather(.none); lighting = nil
+        objects.restoreAll(); objects.bind(to: nil)
         visuals.removeAll(); effectWeights = [:]; weightsFrom = [:]
         lightningFlash = 0; strikeCount = 0; lightningRemaining = 0; flashElapsed = nil
         mode = .manual(.clear); state = .clear; enabledEffects = Set(WeatherEffect.allCases)
@@ -720,6 +723,7 @@ final class WeatherController: ObservableObject {
         guard isSessionActive else { return }
         isPaused = paused
         if paused, flashElapsed != nil { endFlash() } // Never hold the scene at flash brightness.
+        if paused { objects.endSpin() } // Don't leave props turned while time is frozen.
         visuals.setPaused(paused)
     }
 
@@ -739,6 +743,8 @@ final class WeatherController: ObservableObject {
             publishModifier()
         }
         tickLightning(dt)
+        objects.update(dt, weights: effectWeights, state: state,
+                       tornado: activeEvent == .tornado ? (eventWeight, visuals.tornadoWorldPosition, visuals.footprintScale) : nil)
         if activeEvent != nil {
             eventRemaining -= dt; eventElapsed += dt
             if eventRemaining <= 0 { endEvent() } else { publishEvent() }
@@ -781,7 +787,13 @@ final class WeatherController: ObservableObject {
         strikeCount += 1; flashElapsed = 0; lightningFlash = 1
         // Within the 1 m footprint, kept off the very edge; random turn so repeats look different.
         let position = SIMD2<Float>(Float(random() * 0.7 - 0.35), Float(random() * 0.7 - 0.35))
-        visuals.showBolt(at: position, yaw: Float(random() * 2 * .pi))
+        let yaw = Float(random() * 2 * .pi)
+        // Half the strikes hit a tall landmark when one is placed (visual only).
+        if random() < WeatherObjectEffects.landmarkStrikeChance, let top = objects.lightningTarget(pick: random()) {
+            visuals.showBolt(atWorld: top, yaw: yaw)
+        } else {
+            visuals.showBolt(at: position, yaw: yaw)
+        }
         publishModifier()
     }
 
@@ -1025,6 +1037,26 @@ final class WeatherVisuals {
 
     func hideBolt() { isBoltVisible = false; bolt?.isEnabled = false }
 
+    /// Strike a world point (a landmark's top); the bolt's tip sits on it.
+    func showBolt(atWorld point: SIMD3<Float>, yaw: Float) {
+        guard let root else { return }
+        let local = root.convert(position: point, from: nil)
+        isBoltVisible = true
+        prepareBolt()
+        guard let bolt else { return }
+        bolt.transform = Transform(scale: .one, rotation: simd_quatf(angle: yaw, axis: [0, 1, 0]), translation: local)
+        bolt.isEnabled = true
+    }
+
+    /// Fitted size of the 1 m effect footprint, in metres.
+    var footprintScale: Float { root?.scale(relativeTo: nil).x ?? 1 }
+
+    /// World position of the tornado's base while it is visible.
+    var tornadoWorldPosition: SIMD3<Float>? {
+        guard visibleEvent == .tornado, let entity = eventEntities[.tornado], entity.isEnabled else { return nil }
+        return entity.position(relativeTo: nil)
+    }
+
     func setPaused(_ value: Bool) {
         paused = value
         for list in controllers.values { for c in list where c.isPaused != value { value ? c.pause() : c.resume() } }
@@ -1097,6 +1129,189 @@ final class WeatherVisuals {
         let scale = min(Self.scaleRange.upperBound, max(Self.scaleRange.lowerBound, span))
         root.transform = Transform(scale: SIMD3(repeating: scale), rotation: simd_quatf(),
                                    translation: [box.center.x, box.min.y, box.center.z])
+    }
+}
+
+/// Phase 5: weather acting on placed objects. Every change is display-only and reversible:
+/// materials and animation speeds are restored exactly, and spun props keep their authored transform
+/// registered with WorldManager so saves never see the spin.
+@MainActor
+final class WeatherObjectEffects {
+    static let landmarkIDs: Set<String> = ["lighthouse", "windmill", "watch_tower"]
+    static let landmarkStrikeChance = 0.5
+    static let swayCategories: Set<ModelCategory> = [.trees, .plants]
+    static let choppyCategories: Set<ModelCategory> = [.water, .vehicles]
+    static let wetCategories: Set<ModelCategory> = [.land, .trees, .plants, .structures, .decor, .misc, .vehicles]
+    static let snowCategories: Set<ModelCategory> = [.structures]
+    static let spinCategories: Set<ModelCategory> = [.decor, .plants, .misc]
+    /// Roughness multiplier at full wetness (shinier), snow build/melt seconds, tornado reach in metres.
+    static let wetRoughness: Float = 0.45
+    static let snowBuild: Float = 30, snowMelt: Float = 20
+    static let tornadoReach: Float = 0.12
+    static let spinRadiansPerSecond: Float = 7
+
+    private weak var world: WorldManager?
+    private var refresh: TimeInterval = 0
+    private(set) var wetness: Float = 0
+    private(set) var snowCover: Float = 0
+    private(set) var stormMotion: Float = 0
+    private var wetOriginals: [UUID: (entity: ModelEntity, materials: [any RealityKit.Material])] = [:]
+    private var speeds: Set<UUID> = []
+    private var caps: [UUID: ModelEntity] = [:]
+    private var spinning: [UUID: (entity: ModelEntity, baseline: Transform, angle: Float, applied: Transform)] = [:]
+    var spinningIDs: Set<UUID> { Set(spinning.keys) }
+    var wetIDs: Set<UUID> { Set(wetOriginals.keys) }
+    var cappedIDs: Set<UUID> { Set(caps.keys) }
+
+    func bind(to world: WorldManager?) { self.world = world }
+
+    func update(_ dt: TimeInterval, weights: [WeatherEffect: Float], state: WeatherState,
+                tornado: (weight: Float, position: SIMD3<Float>?, reachScale: Float)?) {
+        guard let world else { return }
+        let rain = weights[.rain] ?? 0
+        let storm = state == .storm ? max(weights[.stormClouds] ?? 0, rain) : 0
+        let snowing = (weights[.snow] ?? 0) > 0.5
+        snowCover = min(1, max(0, snowCover + Float(dt) * (snowing ? 1 / Self.snowBuild : -1 / Self.snowMelt)))
+        tickSpin(dt, tornado: tornado, world: world)
+        refresh -= dt
+        let changed = abs(rain - wetness) > 0.02 || abs(storm - stormMotion) > 0.02
+        guard refresh <= 0 || changed else { return }
+        refresh = 0.5 // Cheap passes at 2 Hz: placed objects only, never a scene search.
+        wetness = rain; stormMotion = storm
+        applyWet(world); applySpeeds(world); applySnow(world)
+    }
+
+    // MARK: Wet look
+    private func applyWet(_ world: WorldManager) {
+        for (id, saved) in wetOriginals where world.record(for: id)?.entity !== saved.entity || world.environmentalMaterials.isManaging(id) {
+            restoreWet(id)
+        }
+        guard wetness > 0.01 else { for id in Array(wetOriginals.keys) { restoreWet(id) }; return }
+        for record in world.placedAssets.values where Self.wetCategories.contains(record.category) {
+            guard let entity = record.entity, !world.environmentalMaterials.isManaging(record.id),
+                  var model = entity.components[ModelComponent.self] else { continue }
+            let originals = wetOriginals[record.id]?.materials ?? model.materials
+            if wetOriginals[record.id] == nil { wetOriginals[record.id] = (entity, originals) }
+            model.materials = originals.map { material in
+                guard var pbr = material as? PhysicallyBasedMaterial else { return material }
+                pbr.roughness.scale *= 1 - (1 - Self.wetRoughness) * wetness
+                return pbr
+            }
+            entity.components.set(model)
+        }
+    }
+
+    private func restoreWet(_ id: UUID) {
+        guard let saved = wetOriginals.removeValue(forKey: id), var model = saved.entity.components[ModelComponent.self],
+              model.materials.count == saved.materials.count else { return }
+        model.materials = saved.materials; saved.entity.components.set(model)
+    }
+
+    // MARK: Storm motion (existing clips, faster; pause is untouched)
+    private func applySpeeds(_ world: WorldManager) {
+        for record in world.placedAssets.values {
+            let boost: Float
+            if Self.swayCategories.contains(record.category) { boost = 0.8 }
+            else if Self.choppyCategories.contains(record.category) { boost = 0.6 }
+            else { continue }
+            guard let controllers = world.animationControllers[record.id] else { continue }
+            let speed = 1 + boost * stormMotion
+            for c in controllers where abs(c.speed - speed) > 0.001 { c.speed = speed }
+            if stormMotion > 0.001 { speeds.insert(record.id) } else { speeds.remove(record.id) }
+        }
+    }
+
+    // MARK: Snow caps (children of the anchor, never of placed objects)
+    private func applySnow(_ world: WorldManager) {
+        for (id, cap) in caps where world.record(for: id) == nil { cap.removeFromParent(); caps.removeValue(forKey: id) }
+        guard snowCover > 0.01, let anchor = world.activeAnchor else {
+            caps.values.forEach { $0.removeFromParent() }; caps.removeAll(); return
+        }
+        for record in world.placedAssets.values where Self.snowCategories.contains(record.category) {
+            guard let entity = record.entity else { continue }
+            let bounds = entity.visualBounds(relativeTo: anchor)
+            guard bounds.extents.x.isFinite, bounds.extents.x > 0 else { continue }
+            let cap = caps[record.id] ?? {
+                var snow = PhysicallyBasedMaterial(); snow.baseColor = .init(tint: .white); snow.roughness = 0.9
+                let cap = ModelEntity(mesh: .generateBox(size: 1, cornerRadius: 0.2), materials: [snow])
+                cap.name = "weather-snow-cap"; cap.components.set(NonSelectableComponent())
+                anchor.addChild(cap); caps[record.id] = cap
+                return cap
+            }()
+            // A rounded toy cap over the top, growing with cover; follows edits at the 2 Hz refresh.
+            let thickness = max(0.002, bounds.extents.y * 0.08 * snowCover)
+            cap.scale = [bounds.extents.x * 0.85, thickness, bounds.extents.z * 0.85]
+            cap.position = [bounds.center.x, bounds.max.y + thickness * 0.3, bounds.center.z]
+        }
+    }
+
+    // MARK: Lightning targets
+    func lightningTarget(pick: Double) -> SIMD3<Float>? {
+        guard let world else { return nil }
+        let tops = world.placedAssets.values
+            .filter { Self.landmarkIDs.contains($0.catalogAssetID) }
+            .sorted { $0.id.uuidString < $1.id.uuidString }
+            .compactMap { record -> SIMD3<Float>? in
+                guard let entity = record.entity else { return nil }
+                let b = entity.visualBounds(relativeTo: nil)
+                return b.extents.x.isFinite ? [b.center.x, b.max.y, b.center.z] : nil
+            }
+        guard !tops.isEmpty else { return nil }
+        return tops[min(tops.count - 1, Int(pick * Double(tops.count)))]
+    }
+
+    // MARK: Tornado spin
+    /// RealityKit may renormalise a rotation it is given, so compare with a tolerance, never exactly.
+    static func sameTransform(_ a: Transform, _ b: Transform) -> Bool {
+        simd_length(a.translation - b.translation) < 1e-5 && simd_length(a.scale - b.scale) < 1e-5
+            && abs(simd_dot(a.rotation.vector, b.rotation.vector)) > 0.99999
+    }
+
+    private func tickSpin(_ dt: TimeInterval, tornado: (weight: Float, position: SIMD3<Float>?, reachScale: Float)?, world: WorldManager) {
+        let selected = world.interactionState.selection?.instanceID
+        for (id, item) in spinning {
+            // A user edit or deletion wins: drop it without overwriting their change.
+            if world.record(for: id)?.entity !== item.entity || !Self.sameTransform(item.entity.transform, item.applied) {
+                spinning.removeValue(forKey: id); world.setWeatherBaseline(nil, for: id); continue
+            }
+            if id == selected { stopSpin(id) }
+        }
+        guard let tornado, tornado.weight > 0.01, let centre = tornado.position else { endSpin(); return }
+        for record in world.placedAssets.values where Self.spinCategories.contains(record.category) && record.id != selected {
+            guard let entity = record.entity else { continue }
+            let p = entity.position(relativeTo: nil)
+            let near = simd_length(SIMD2(p.x - centre.x, p.z - centre.z)) <= Self.tornadoReach * tornado.reachScale
+            if near, spinning[record.id] == nil {
+                spinning[record.id] = (entity, entity.transform, 0, entity.transform)
+                world.setWeatherBaseline(entity.transform, for: record.id)
+            } else if !near, spinning[record.id] != nil {
+                stopSpin(record.id)
+            }
+        }
+        for (id, var item) in spinning {
+            item.angle += Self.spinRadiansPerSecond * tornado.weight * Float(dt)
+            var shown = item.baseline
+            shown.rotation = simd_quatf(angle: item.angle, axis: [0, 1, 0]) * item.baseline.rotation
+            item.entity.transform = shown; item.applied = shown
+            spinning[id] = item
+        }
+    }
+
+    private func stopSpin(_ id: UUID) {
+        guard let item = spinning.removeValue(forKey: id) else { return }
+        if Self.sameTransform(item.entity.transform, item.applied) { item.entity.transform = item.baseline } // exact restore
+        world?.setWeatherBaseline(nil, for: id)
+    }
+
+    func endSpin() { for id in Array(spinning.keys) { stopSpin(id) } }
+
+    /// Session end / pause: every object back to authored state.
+    func restoreAll() {
+        endSpin()
+        for id in Array(wetOriginals.keys) { restoreWet(id) }
+        if let world { for id in speeds { world.animationControllers[id]?.forEach { $0.speed = 1 } } }
+        speeds.removeAll(); caps.values.forEach { $0.removeFromParent() }; caps.removeAll()
+        wetness = 0; snowCover = 0; stormMotion = 0; refresh = 0
     }
 }
 
@@ -1321,6 +1536,8 @@ final class EnvironmentalMaterialController {
         init(root: Entity, slots: [Slot]) { self.root = root; parent = root.parent; self.slots = slots }
     }
     private var instances: [UUID: Instance] = [:]
+    /// Weather leaves instances this owner manages alone, so the two never write the same materials.
+    func isManaging(_ id: UUID) -> Bool { instances[id] != nil }
     private(set) var isSessionActive = false
 #if DEBUG
     private final class CandidateRegistration {

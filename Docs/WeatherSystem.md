@@ -236,3 +236,32 @@ tapered rays before delivery. All three were previewed by eye.
   - five curtains of multi-colour rays (`build()` now accepts per-mesh materials);
   - vertical bob, plus a 0.65–1.35× stretch pulse, travelling along each curtain;
   - unlit translucent glow that keeps each colour.
+
+## Phase 5 implementation notes
+
+`WeatherObjectEffects` belongs to the weather controller and is bound to `WorldManager` for the session. It works
+only on registered placed objects, never searching the scene, and refreshes at 2 Hz. Every effect is reversible.
+
+| Effect | Implementation |
+| --- | --- |
+| Wet look | With rain at full weight, roughness drops to ×0.45 on placed land, trees, plants, structures, decor, misc and vehicles. Originals are copied by value and restored exactly when rain ends, on delete, on Clear and on exit. Objects whose materials the emission owner manages (`isManaging`) are skipped, so the two never write the same material. |
+| Storm motion | Existing clips play faster in Storm: trees/plants ×1.8, water/vehicles ×1.6 at full storm. This uses `AnimationPlaybackController.speed`, so Pause and Pause All are untouched. Speeds go back to 1 afterwards. |
+| Snow caps | Builds over 30 s of snow and melts over 20 s. Each structure gets a rounded white cap over its top, sized to its bounds. Caps are children of the world anchor, never of placed objects, so they don't affect object bounds, selection, collision or saves. They are non-selectable and follow edits at 2 Hz. |
+| Lightning | Half the strikes hit the top of a placed lighthouse, windmill or watch tower when one exists. Visual only. |
+| Tornado | Decor, plants and misc within 0.12 m (× footprint scale) of the funnel spin in place, rotation only. They stop spinning, restored exactly, when the funnel moves away, the event ends, Pause Weather is turned on, or the object is selected. If the user edits or deletes a spinning object, weather releases it without overwriting the change. |
+
+**Saves never see weather.** While a prop spins, its authored transform is registered in
+`WorldManager.weatherBaselines`, and `ScenePersistenceHelper.makeWorld` saves `persistentTransform(for:)` (that
+baseline, otherwise the live transform). Baselines are cleared on restore, delete/Clear (`resetActiveWorld`) and
+session end. Materials, speeds and caps were never saved. Schema v2 is unchanged.
+
+### iPhone checks (Phase 5)
+1. Rain on an island with trees and a hut: surfaces turn shinier over about 4 s, and Clear returns the exact look.
+   Campfire, cottage and lighthouse glow is unaffected.
+2. Storm: trees and plants sway faster, and water and boats move choppier. Pause All still freezes them. Clear
+   returns normal speed.
+3. Snow for about 30 s: white caps build on buildings, then melt after the weather changes. Move or scale a building
+   during snow: its cap follows.
+4. Storm with a lighthouse: some bolts hit its top.
+5. Preview Tornado beside small props: nearby props spin in place and stop exactly where they were. **Save during
+   the spin**, then Clear → Restore: every prop restores unrotated. Selecting a spinning prop stops it straight away.

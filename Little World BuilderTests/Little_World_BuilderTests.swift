@@ -739,6 +739,85 @@ final class Little_World_BuilderTests: XCTestCase {
     }
 
     @MainActor
+    private func weatherWorld(_ items: [(String, ModelCategory, SIMD3<Float>)]) -> (WorldManager, AnchorEntity, [UUID: ModelEntity]) {
+        let manager = WorldManager(), anchor = AnchorEntity(world: .zero), buildRoot = Entity()
+        anchor.addChild(buildRoot); manager.activate(anchor: anchor, buildRoot: buildRoot)
+        var placed: [UUID: ModelEntity] = [:]
+        for (assetID, category, position) in items {
+            let entry = AssetManifestEntry(id: assetID, fileName: assetID + ".usdz", displayName: assetID, category: category,
+                thumbnailFileName: assetID + ".png", defaultScale: 1, rotationXDegrees: 0, placementRole: .structure,
+                gridFootprint: .init(width: 1, depth: 1), snapBehavior: .ground)
+            let model = Model(entry: entry, assetURL: URL(fileURLWithPath: "/fixture/" + assetID + ".usdz"))
+            var material = PhysicallyBasedMaterial(); material.roughness = .init(floatLiteral: 0.8)
+            let entity = ModelEntity(mesh: .generateBox(size: 0.05), materials: [material])
+            entity.position = position; buildRoot.addChild(entity)
+            let id = UUID(); manager.register(entity, model: model, instanceID: id); placed[id] = entity
+        }
+        return (manager, anchor, placed)
+    }
+
+    @MainActor
+    func testWeatherWetLookIsReversibleAndSkipsEmissionManagedObjects() throws {
+        let (manager, _, placed) = weatherWorld([("hut", .structures, .zero), ("small_cottage", .structures, [0.2, 0, 0])])
+        let effects = WeatherObjectEffects(); effects.bind(to: manager)
+        effects.update(0.5, weights: [.rain: 1], state: .rain, tornado: nil)
+        for (id, entity) in placed {
+            let roughness = try XCTUnwrap(entity.model?.materials.first as? PhysicallyBasedMaterial).roughness.scale
+            if manager.environmentalMaterials.isManaging(id) { XCTAssertEqual(roughness, 0.8, accuracy: 0.0001) }
+            else { XCTAssertEqual(roughness, 0.8 * WeatherObjectEffects.wetRoughness, accuracy: 0.0001) }
+        }
+        effects.update(0.5, weights: [:], state: .clear, tornado: nil)
+        for entity in placed.values {
+            XCTAssertEqual(try XCTUnwrap(entity.model?.materials.first as? PhysicallyBasedMaterial).roughness.scale, 0.8, accuracy: 0.0001)
+        }
+        XCTAssertTrue(effects.wetIDs.isEmpty)
+    }
+
+    @MainActor
+    func testTornadoSpinsNearbyPropsInPlaceAndSavesKeepAuthoredTransforms() throws {
+        let (manager, _, placed) = weatherWorld([("chest", .decor, [0.05, 0, 0]), ("far_chest", .decor, [0.8, 0, 0]),
+                                                 ("hut", .structures, [0.02, 0, 0])])
+        let effects = WeatherObjectEffects(); effects.bind(to: manager)
+        let authored = placed.mapValues(\.transform)
+        for _ in 0..<10 { effects.update(0.1, weights: [:], state: .storm, tornado: (1, .zero, 1)) }
+        let chestID = try XCTUnwrap(placed.first { $0.value.position.x == 0.05 }?.key)
+        XCTAssertEqual(effects.spinningIDs, [chestID]) // Only nearby small props; never structures.
+        let chest = try XCTUnwrap(placed[chestID])
+        XCTAssertFalse(WeatherObjectEffects.sameTransform(chest.transform, try XCTUnwrap(authored[chestID])))
+        XCTAssertEqual(chest.position, try XCTUnwrap(authored[chestID]).translation) // In place: rotation only.
+        let saved = try XCTUnwrap(ScenePersistenceHelper.makeWorld(from: manager))
+        for asset in saved.placedAssets {
+            XCTAssertTrue(WeatherObjectEffects.sameTransform(asset.localTransform.realityKitTransform, try XCTUnwrap(authored[asset.id])))
+        }
+        effects.update(0.1, weights: [:], state: .clear, tornado: nil)
+        XCTAssertTrue(effects.spinningIDs.isEmpty)
+        XCTAssertEqual(chest.transform, try XCTUnwrap(authored[chestID]))
+        XCTAssertTrue(manager.weatherBaselines.isEmpty)
+        // Selecting a spinning prop restores it at once.
+        effects.update(0.1, weights: [:], state: .storm, tornado: (1, .zero, 1))
+        XCTAssertTrue(manager.select(instanceID: chestID))
+        effects.update(0.1, weights: [:], state: .storm, tornado: (1, .zero, 1))
+        XCTAssertTrue(effects.spinningIDs.isEmpty); XCTAssertEqual(chest.transform, try XCTUnwrap(authored[chestID]))
+    }
+
+    @MainActor
+    func testLightningTargetsLandmarksAndSnowCapsComeAndGo() throws {
+        let (manager, anchor, _) = weatherWorld([("lighthouse", .structures, [0.3, 0, 0]), ("hut", .structures, .zero)])
+        let effects = WeatherObjectEffects(); effects.bind(to: manager)
+        let top = try XCTUnwrap(effects.lightningTarget(pick: 0))
+        XCTAssertEqual(top.x, 0.3, accuracy: 0.001); XCTAssertEqual(top.y, 0.025, accuracy: 0.001)
+        for _ in 0..<20 { effects.update(1, weights: [.snow: 1], state: .snow, tornado: nil) }
+        XCTAssertEqual(effects.cappedIDs.count, 2)
+        XCTAssertEqual(anchor.children.filter { $0.name == "weather-snow-cap" }.count, 2)
+        XCTAssertTrue(anchor.children.filter { $0.name == "weather-snow-cap" }.allSatisfy { $0.components[NonSelectableComponent.self] != nil })
+        for _ in 0..<30 { effects.update(1, weights: [:], state: .clear, tornado: nil) }
+        XCTAssertTrue(effects.cappedIDs.isEmpty)
+        XCTAssertFalse(anchor.children.contains { $0.name == "weather-snow-cap" })
+        let (empty, _, _) = weatherWorld([("hut", .structures, .zero)])
+        let none = WeatherObjectEffects(); none.bind(to: empty); XCTAssertNil(none.lightningTarget(pick: 0))
+    }
+
+    @MainActor
     func testAutoWeatherChangesAfterSpellAndSessionEndResets() {
         let (weather, lighting) = weatherSession([0.99, 0.0])
         weather.setMode(.automatic)
