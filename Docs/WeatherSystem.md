@@ -106,3 +106,52 @@ Before Phase 2, check performance on iPhone with every effect on, using the scen
 3. Default lighting: weather causes no change.
 4. Auto: the label changes state after a few minutes. Leave and re-enter: weather is back to Clear and toggles are on.
 5. Debug Preview Event: the label shows the event and clears after its duration.
+
+## Phase 2 implementation notes
+
+**Blender:** `Scripts/blender/build_weather_effects.py` (Blender 5.3.1 `bpy`) builds all four effects reproducibly
+from code. There's no hand-modelled source.
+- Sources: `Animation/weather/<id>/<id>.blend`, with the matching `.usdz` export alongside (LFS).
+- Shipped copies: `Weather USDZ/` (ordinary blobs), bundled as an Xcode folder reference like `Thumbnails`. The
+  validator's `App Ready USDZ` checks are unaffected.
+
+| Asset | Clip | Loop | Content |
+| --- | --- | --- | --- |
+| `weather_rain` | `weather_rain_fall` | 1 s (24 f) | 90 pale-blue capsule drops falling 0.9 m |
+| `weather_snow` | `weather_snow_fall` | 8 s | 70 chunky white low-poly flakes with a gentle wobble |
+| `weather_cloud` | `weather_cloud_drift` | 60 s | 5 puffy clouds circling slowly at about 1.05 m |
+| `weather_fog` | `weather_fog_drift` | 30 s | 10 flat translucent patches, 1.5–5 cm above ground |
+
+**Rig and export:**
+- One joined mesh with one bone per particle and rigid weights.
+- Y-up, meters, origin at ground centre, 1 m × 1 m footprint.
+- Drops hide at scale 0.001 across the bottom-to-top wrap. Exactly 0 makes the USD exporter drop the whole frame.
+
+**Host checks (usd-core):**
+- Stage is Y-up, meters.
+- One clip per file.
+- First and last frames identical (zero seam).
+- Every vertex skinned.
+- Re-importing each file into a fresh Blender scene recovers its clip.
+- Preview renders were checked by eye.
+
+**App:**
+- `WeatherVisuals` loads each effect lazily the first time it is needed, keeps one clone per effect under a
+  non-selectable `weather-effects` root on the world anchor, and loops its clip.
+- Effects fade with `OpacityComponent` over the same 4 s transition as the lighting. Pause Weather pauses them.
+- When an effect appears, the layer is centred on the placed content and scaled to cover it (0.5–3 m).
+- Clear detaches the layer. Exiting the builder removes everything. Effects are not registered with
+  `WorldManager`, so they are never selected, hit-tested or saved.
+- Shown by state: Rain shows rain + clouds; Snow shows snow + clouds; Cloudy shows clouds; Fog shows low fog.
+  Storm will show rain + storm clouds once Phase 3 adds storm clouds.
+
+**Not verified here:** RealityKit loading and playback of these skinned exports, opacity on the translucent fog and
+rain materials, and the look and scale in AR.
+
+### iPhone checks (Phase 2)
+1. Build a small island, choose Rain. Drops and clouds fade in over the island, loop smoothly, and fade out on Clear.
+2. Repeat with Snow, Cloudy and Fog. Check that fog sits on the ground and isn't floating.
+3. Effect toggles hide each layer. Pause Weather freezes drops in mid-air; turn it off to resume.
+4. Tap through rain onto objects: you can still select and place, and effects can't be selected.
+5. Save → Clear → Restore: the weather reappears for the restored scene, and the save contains no weather.
+6. Note frame rate with Rain + Clouds over the baseline scene.

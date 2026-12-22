@@ -1,0 +1,199 @@
+"""Build the toy-style Phase 2 weather effects (rain, snow, clouds, fog) as looping skinned USDZ.
+
+Run: python Scripts/blender/build_weather_effects.py <repo root>
+Each effect: one joined mesh, one bone per particle, rigid weights (every vertex 100% to one bone),
+seamless clip, Y-up meters, origin at ground centre. Authored footprint 1 m x 1 m; the app scales it.
+"""
+import math, random, sys
+from pathlib import Path
+import bpy
+
+ROOT = Path(sys.argv[-1]).resolve()
+OUT = ROOT / "Animation" / "weather"
+FPS = 24
+
+
+def reset():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.render.fps = FPS
+    return scene
+
+
+def material(name, rgb, alpha=1.0, emission=0.0):
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    bsdf = mat.node_tree.nodes["Principled BSDF"]
+    bsdf.inputs["Base Color"].default_value = (*rgb, 1)
+    bsdf.inputs["Roughness"].default_value = 0.6
+    bsdf.inputs["Alpha"].default_value = alpha
+    if emission:
+        bsdf.inputs["Emission Color"].default_value = (*rgb, 1)
+        bsdf.inputs["Emission Strength"].default_value = emission
+    return mat
+
+
+def build(asset_id, clip, frames, particles, make_mesh, mat, keyframes, seed=7):
+    """particles: list of per-particle params; make_mesh(i, p) adds one mesh object at the origin;
+    keyframes(pose_bone, i, p) keys the bone's location/scale over [0, frames]."""
+    scene = reset()
+    mat = mat()
+    random.seed(seed)
+    scene.frame_start, scene.frame_end = 0, frames
+    arm_data = bpy.data.armatures.new(asset_id + "_rig")
+    rig = bpy.data.objects.new(asset_id + "_rig", arm_data)
+    scene.collection.objects.link(rig)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode="EDIT")
+    root = arm_data.edit_bones.new("root"); root.head = (0, 0, 0); root.tail = (0, 0, 0.05)
+    names = []
+    for i, p in enumerate(particles):
+        b = arm_data.edit_bones.new(f"p{i:03d}"); b.parent = root
+        b.head = p["rest"]; b.tail = (p["rest"][0], p["rest"][1], p["rest"][2] + 0.02)
+        names.append(b.name)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    parts = []
+    for i, p in enumerate(particles):
+        obj = make_mesh(i, p)
+        obj.location = p["rest"]
+        bpy.context.view_layer.objects.active = obj
+        bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+        group = obj.vertex_groups.new(name=names[i])
+        group.add(list(range(len(obj.data.vertices))), 1.0, "REPLACE")
+        obj.data.materials.clear(); obj.data.materials.append(mat)
+        parts.append(obj)
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in parts: o.select_set(True)
+    bpy.context.view_layer.objects.active = parts[0]
+    bpy.ops.object.join()
+    mesh = bpy.context.view_layer.objects.active
+    mesh.name = asset_id
+    bpy.ops.object.shade_flat()
+    mod = mesh.modifiers.new("Armature", "ARMATURE"); mod.object = rig
+    mesh.parent = rig
+    rig.animation_data_create()
+    action = bpy.data.actions.new(f"{asset_id}_{clip}")
+    rig.animation_data.action = action
+    for i, p in enumerate(particles):
+        keyframes(rig.pose.bones[names[i]], i, p)
+    for fc in _fcurves(action):
+        for k in fc.keyframe_points: k.interpolation = "LINEAR"
+    OUT.joinpath(asset_id).mkdir(parents=True, exist_ok=True)
+    bpy.ops.wm.save_as_mainfile(filepath=str(OUT / asset_id / f"{asset_id}.blend"))
+    bpy.ops.wm.usd_export(
+        filepath=str(OUT / asset_id / f"{asset_id}.usdz"), export_animation=True, export_armatures=True,
+        only_deform_bones=False, export_shapekeys=False, export_materials=True, generate_preview_surface=True,
+        export_uvmaps=True, export_normals=True, selected_objects_only=False, root_prim_path="/" + asset_id,
+        evaluation_mode="RENDER", convert_orientation=True, export_global_forward_selection="NEGATIVE_Z",
+        export_global_up_selection="Y")
+    print("exported", asset_id, len(particles), "particles", frames, "frames")
+
+
+def _fcurves(action):
+    if hasattr(action, "fcurves") and len(action.fcurves):
+        return list(action.fcurves)
+    curves = []
+    for layer in getattr(action, "layers", []):
+        for strip in layer.strips:
+            for bag in strip.channelbags: curves.extend(bag.fcurves)
+    return curves
+
+
+HIDDEN = 0.001  # USD export drops frames whose joint matrix is singular, so never key exactly 0.
+
+
+def key(pb, frame, offset, scale):
+    """offset is in armature space; pose location is bone-local (bones point +Z, so convert)."""
+    from mathutils import Vector
+    pb.location = pb.bone.matrix_local.to_3x3().inverted() @ Vector(offset); pb.scale = (max(scale, HIDDEN),) * 3
+    pb.keyframe_insert("location", frame=frame); pb.keyframe_insert("scale", frame=frame)
+
+
+def falling(height, speed_frames, step=1):
+    """Seamless fall keyed every `step` frames. A particle is hidden on the samples either side of its wrap,
+    so the bottom-to-top jump interpolates while invisible. Frame `frames` equals frame 0 exactly."""
+    def keys(pb, i, p):
+        frames = speed_frames
+        drift = p.get("drift", (0, 0))
+        edge = step / frames
+        for f in range(0, frames + 1, step):
+            t = (p["phase"] + f / frames) % 1.0
+            sway = math.sin(t * 2 * math.pi * p.get("wobble", 0))
+            visible = edge <= t <= 1 - edge
+            key(pb, f, (drift[0] * sway, drift[1] * sway, -height * t), 1 if visible else 0)
+    return keys
+
+
+def orbit(radius_key, turns=1, bob=0.0):
+    def keys(pb, i, p):
+        frames = p["frames"]; steps = 12
+        for s in range(steps + 1):
+            t = s / steps; a = 2 * math.pi * (turns * t + p["phase"])
+            r = p[radius_key]; cx, cy = p["rest"][0], p["rest"][1]
+            # Bone rest sits on the orbit start; offset relative to it.
+            sx, sy = cx - r * math.cos(2 * math.pi * p["phase"]), cy - r * math.sin(2 * math.pi * p["phase"])
+            x, y = sx + r * math.cos(a), sy + r * math.sin(a)
+            key(pb, round(t * frames), (x - cx, y - cy, bob * math.sin(2 * math.pi * t * 2 + i)), 1)
+    return keys
+
+
+def area(n, z_lo, z_hi, extent=0.5):
+    return [(random.uniform(-extent, extent), random.uniform(-extent, extent), random.uniform(z_lo, z_hi)) for _ in range(n)]
+
+
+# --- Rain: 90 toy capsule drops falling 0.9 m, 1 s loop -------------------------------------------
+def rain():
+    random.seed(1)
+    ps = [{"rest": (x, y, 1.0), "phase": random.random()} for x, y, _ in area(90, 0, 0)]
+    def mesh(i, p):
+        bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=0.004, depth=0.045)
+        return bpy.context.active_object
+    build("weather_rain", "fall", 24, ps, mesh, lambda: material("RainDrop", (0.55, 0.78, 1.0), alpha=0.8),
+          falling(0.9, 24))
+
+
+# --- Snow: 70 chunky low-poly flakes, 8 s loop, gentle side wobble ----------------------------------
+def snow():
+    random.seed(2)
+    ps = [{"rest": (x, y, 1.0), "phase": random.random(), "wobble": random.choice((1, 2)),
+           "drift": (random.uniform(-.04, .04), random.uniform(-.04, .04))} for x, y, _ in area(70, 0, 0)]
+    def mesh(i, p):
+        bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=0.008)
+        return bpy.context.active_object
+    build("weather_snow", "fall", 192, ps, mesh, lambda: material("SnowFlake", (0.96, 0.98, 1.0)), falling(0.9, 192, step=4))
+
+
+# --- Clouds: 5 puffy clouds orbiting slowly at ~1.05 m, 60 s loop ----------------------------------
+def clouds():
+    random.seed(3)
+    ps = []
+    for i in range(5):
+        a = i / 5 * 2 * math.pi
+        ps.append({"rest": (0.35 * math.cos(a), 0.35 * math.sin(a), random.uniform(1.0, 1.1)), "phase": i / 5,
+                   "r": 0.35, "frames": 1440, "size": random.uniform(0.8, 1.2)})
+    def mesh(i, p):
+        puffs = []
+        for (dx, dy, dz, r) in ((0, 0, 0, .07), (.07, .01, -.01, .055), (-.07, -.01, -.01, .05), (.02, .04, .02, .05), (-.02, -.04, .01, .045)):
+            bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2, radius=r * p["size"], location=(dx * p["size"], dy * p["size"], dz * p["size"]))
+            puffs.append(bpy.context.active_object)
+        for o in puffs: o.select_set(True)
+        bpy.context.view_layer.objects.active = puffs[0]; bpy.ops.object.join()
+        obj = bpy.context.active_object; obj.scale = (1, 1, 0.65)
+        return obj
+    build("weather_cloud", "drift", 1440, ps, mesh, lambda: material("Cloud", (0.97, 0.97, 1.0)), orbit("r", turns=1))
+
+
+# --- Fog: 10 flat translucent patches hugging the ground, drifting, 30 s loop ----------------------
+def fog():
+    random.seed(4)
+    ps = [{"rest": (x, y, z), "phase": random.random(), "r": random.uniform(.05, .15), "frames": 720}
+          for x, y, z in area(10, 0.015, 0.05, extent=0.4)]
+    def mesh(i, p):
+        bpy.ops.mesh.primitive_cylinder_add(vertices=10, radius=random.uniform(.14, .22), depth=0.02)
+        return bpy.context.active_object
+    build("weather_fog", "drift", 720, ps, mesh, lambda: material("Fog", (0.9, 0.93, 0.96), alpha=0.35),
+          orbit("r", turns=1, bob=0.005))
+
+
+if __name__ == "__main__":
+    rain(); snow(); clouds(); fog()

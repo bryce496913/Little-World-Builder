@@ -18,6 +18,7 @@
 		02AASAVEDBUILD00000001 /* SavedWorldsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02AASAVED000000000000001 /* SavedWorldsView.swift */; };
 		02LOCALUSDBUNDLE0000000001 /* App Ready USDZ in Resources */ = {isa = PBXBuildFile; fileRef = 02LOCALUSDFOLDER0000000001 /* App Ready USDZ */; };
 		02LOCALTHUMBS000000000001 /* Thumbnails in Resources */ = {isa = PBXBuildFile; fileRef = 02LOCALTHUMBSFOLDER0000001 /* Thumbnails */; };
+		02WEATHERUSDZBUILD0000001 /* Weather USDZ in Resources */ = {isa = PBXBuildFile; fileRef = 02WEATHERUSDZFOLDER000001 /* Weather USDZ */; };
 		023A4CF627C5BCF300BE5FEE /* Launch Screen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 023A4CF527C5BCF300BE5FEE /* Launch Screen.storyboard */; };
 		02913EF827334C7800869572 /* Little_World_BuilderApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02913EF727334C7800869572 /* Little_World_BuilderApp.swift */; };
 		02913EFA27334C7800869572 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02913EF927334C7800869572 /* ContentView.swift */; };
@@ -69,6 +70,7 @@
 		02AASAVED000000000000001 /* SavedWorldsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedWorldsView.swift; sourceTree = "<group>"; };
 		02LOCALUSDFOLDER0000000001 /* App Ready USDZ */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "App Ready USDZ"; path = "App Ready USDZ"; sourceTree = SOURCE_ROOT; };
 		02LOCALTHUMBSFOLDER0000001 /* Thumbnails */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Thumbnails; path = Thumbnails; sourceTree = SOURCE_ROOT; };
+		02WEATHERUSDZFOLDER000001 /* Weather USDZ */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "Weather USDZ"; path = "Weather USDZ"; sourceTree = SOURCE_ROOT; };
 		023A4CF527C5BCF300BE5FEE /* Launch Screen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = "Launch Screen.storyboard"; sourceTree = "<group>"; };
 		028E1FF727C2D18D0040360B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; name = Info.plist; path = "Little World BuilderUITests/Info.plist"; sourceTree = SOURCE_ROOT; };
 		028E1FFA27C2D1DF0040360B /* Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -147,6 +149,7 @@
 			children = (
 				02LOCALUSDFOLDER0000000001 /* App Ready USDZ */,
 				02LOCALTHUMBSFOLDER0000001 /* Thumbnails */,
+				02WEATHERUSDZFOLDER000001 /* Weather USDZ */,
 				02AATHEME0000000000000001 /* AppTheme.swift */,
 				02MANIFESTSWFILE000001 /* AssetManifest.swift */,
 				02MANIFESTJSONFILE001 /* AssetManifest.json */,
@@ -314,6 +317,7 @@
 			files = (
 				02LOCALUSDBUNDLE0000000001 /* App Ready USDZ in Resources */,
 				02LOCALTHUMBS000000000001 /* Thumbnails in Resources */,
+				02WEATHERUSDZBUILD0000001 /* Weather USDZ in Resources */,
 				02MANIFESTJSONBUILD001 /* AssetManifest.json in Resources */,
 				02913EFF27334C7900869572 /* Preview Assets.xcassets in Resources */,
 				02913EFC27334C7900869572 /* Assets.xcassets in Resources */,

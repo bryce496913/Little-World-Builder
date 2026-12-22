@@ -22,6 +22,7 @@ struct ARViewContainer: UIViewRepresentable {
         let view = CustomARView(frame:.zero,sessionSettings:sessionSettings,worldManager:worldManager)
         sceneManager.lighting.bind(to: view)
         sceneManager.weather.beginSession(lighting: sceneManager.lighting)
+        sceneManager.weather.attach(to: sceneManager.activeAnchor)
         sceneManager.arView=view
         placementSettings.sceneObserver=view.scene.subscribe(to:SceneEvents.Update.self) { event in
             sceneManager.weather.tick(event.deltaTime)
@@ -294,6 +295,7 @@ final class SceneManager: ObservableObject {
     var activeAnchor:AnchorEntity? { didSet {
         isPersistenceAvailable = activeAnchor != nil
         lighting.attach(to: activeAnchor)
+        weather.attach(to: activeAnchor)
     } }
     var shouldPlacePendingWorld=false
     func clearCurrentScene() { activeAnchor?.removeFromParent(); activeAnchor=nil }

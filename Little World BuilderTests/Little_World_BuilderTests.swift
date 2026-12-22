@@ -640,6 +640,48 @@ final class Little_World_BuilderTests: XCTestCase {
     }
 
     @MainActor
+    func testWeatherEffectWeightsFollowStateTogglesAndFade() {
+        let (weather, _) = weatherSession()
+        weather.setMode(.manual(.rain))
+        XCTAssertEqual(weather.targetWeights[.rain], 1); XCTAssertEqual(weather.targetWeights[.clouds], 1)
+        XCTAssertEqual(weather.targetWeights[.snow], 0); XCTAssertEqual(weather.targetWeights[.fog], 0)
+        weather.tick(2); XCTAssertEqual(weather.effectWeights[.rain] ?? -1, 0.5, accuracy: 0.0001)
+        weather.tick(0.5); weather.tick(0.5); weather.tick(0.5); weather.tick(0.5)
+        XCTAssertEqual(weather.effectWeights[.rain], 1)
+        weather.setEffect(.rain, enabled: false); for _ in 0..<10 { weather.tick(0.5) }
+        XCTAssertEqual(weather.effectWeights[.rain], 0); XCTAssertEqual(weather.effectWeights[.clouds], 1)
+        weather.setMode(.manual(.snow)); for _ in 0..<10 { weather.tick(0.5) }
+        XCTAssertEqual(weather.effectWeights[.snow], 1); XCTAssertEqual(weather.effectWeights[.clouds], 1)
+        weather.setMode(.manual(.fog)); for _ in 0..<10 { weather.tick(0.5) }
+        XCTAssertEqual(weather.effectWeights[.fog], 1); XCTAssertEqual(weather.effectWeights[.snow], 0)
+        weather.endSession(); XCTAssertTrue(weather.effectWeights.isEmpty)
+    }
+
+    @MainActor
+    func testWeatherVisualsAttachUnselectableRootAndClearRemovesIt() {
+        let (weather, _) = weatherSession()
+        let anchor = AnchorEntity(world: .zero)
+        weather.attach(to: anchor)
+        let root = anchor.children.first { $0.name == "weather-effects" }
+        XCTAssertNotNil(root); XCTAssertNotNil(root?.components[NonSelectableComponent.self])
+        XCTAssertNil(root?.components[CollisionComponent.self])
+        weather.attach(to: nil)
+        XCTAssertFalse(anchor.children.contains { $0.name == "weather-effects" })
+        weather.attach(to: anchor); weather.endSession()
+        XCTAssertFalse(anchor.children.contains { $0.name == "weather-effects" })
+    }
+
+    func testPhaseTwoWeatherExportsShipInWeatherFolder() throws {
+        for effect in WeatherEffect.allCases {
+            guard let name = effect.assetName else { continue }
+            let url = root.appendingPathComponent("Weather USDZ/\(name).usdz")
+            let data = try Data(contentsOf: url)
+            XCTAssertEqual(Array(data.prefix(2)), [0x50, 0x4B], "\(name) must be a real USDZ (zip), not an LFS pointer")
+        }
+        XCTAssertEqual(Set(WeatherEffect.allCases.compactMap(\.assetName)), ["weather_rain", "weather_snow", "weather_cloud", "weather_fog"])
+    }
+
+    @MainActor
     func testAutoWeatherChangesAfterSpellAndSessionEndResets() {
         let (weather, lighting) = weatherSession([0.99, 0.0])
         weather.setMode(.automatic)
