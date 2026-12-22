@@ -54,6 +54,11 @@ struct ContentView: View {
             self.sceneManager.materialReports.clear()
 #endif
             self.sceneManager.lighting.endSession()
+            // 072F: stop per-frame scene work and camera/tracking once the builder is gone. The update
+            // closure retains the AR view; re-entry makes a new view, session and subscription.
+            self.placementSettings.sceneObserver?.cancel()
+            self.placementSettings.sceneObserver = nil
+            self.sceneManager.arView?.session.pause()
             self.worldManager.clearSelection()
             self.worldManager.resetBuilderSessionAnimationState()
         }
