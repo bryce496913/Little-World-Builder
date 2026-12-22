@@ -165,3 +165,4 @@ rain materials, and the look and scale in AR.
   through. Fog is now 3 bands of wide, very flat, overlapping puffs (55 low, 35 mid, 20 high). The app renders them
   with an unlit white material at 0.16 opacity, so overlap builds density near the ground with no grey shading.
 - **Fog v4:** puffs are no longer circles. Each wisp is 2–4 lumpy lobes with random size, offset and stretch, jittered vertices, a random flatness and a random turn.
+- **Fog v4:** approved on iPhone. **Rain** opacity lowered from 0.8 to 0.45 at Bryce's request.
