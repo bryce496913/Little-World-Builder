@@ -195,8 +195,22 @@ def fog():
             ps.append({"rest": (x, y, z), "phase": random.random(), "r": random.uniform(.02, .05),
                        "frames": 720, "size": random.uniform(r_lo, r_hi)})
     def mesh(i, p):
-        bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2, radius=p["size"])
-        obj = bpy.context.active_object; obj.scale = (1.3, 1.0, 0.28)
+        # Irregular wisps: 2-4 lumpy lobes of random size/offset, random stretch and turn, jittered vertices.
+        size, lobes = p["size"], []
+        for _ in range(random.randint(2, 4)):
+            r = size * random.uniform(0.45, 0.9)
+            bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=r,
+                location=(random.uniform(-size, size) * 0.8, random.uniform(-size, size) * 0.6, 0))
+            lobe = bpy.context.active_object
+            lobe.scale = (random.uniform(0.8, 1.8), random.uniform(0.6, 1.3), 1)
+            lobe.rotation_euler = (0, 0, random.uniform(0, math.pi))
+            for v in lobe.data.vertices:
+                v.co *= random.uniform(0.75, 1.25)
+            lobes.append(lobe)
+        for o in lobes: o.select_set(True)
+        bpy.context.view_layer.objects.active = lobes[0]; bpy.ops.object.join()
+        obj = bpy.context.active_object
+        obj.scale = (1, 1, random.uniform(0.18, 0.32)); obj.rotation_euler = (0, 0, random.uniform(0, 2 * math.pi))
         return obj
     build("weather_fog", "drift", 720, ps, mesh, lambda: material("Fog", (1, 1, 1), alpha=0.2),
           orbit("r", turns=1, bob=0.003))
