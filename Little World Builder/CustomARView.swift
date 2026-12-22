@@ -558,6 +558,26 @@ enum WeatherState: String, CaseIterable, Identifiable {
 enum WeatherEffect: String, CaseIterable, Identifiable {
     case rain = "Rain", snow = "Snow", clouds = "Clouds", stormClouds = "Storm Clouds", lightning = "Lightning", fog = "Low Fog"
     var id: Self { self }
+    /// Bundled Blender export in `Weather USDZ/`, for effects that have one so far (Phase 2).
+    var assetName: String? {
+        switch self {
+        case .rain: return "weather_rain"
+        case .snow: return "weather_snow"
+        case .clouds: return "weather_cloud"
+        case .fog: return "weather_fog"
+        case .stormClouds, .lightning: return nil // Phase 3
+        }
+    }
+    /// States in which this effect is shown (before toggles).
+    func isShown(in state: WeatherState) -> Bool {
+        switch self {
+        case .rain: return state == .rain || state == .storm
+        case .snow: return state == .snow
+        case .clouds: return [.cloudy, .rain, .snow].contains(state)
+        case .stormClouds, .lightning: return state == .storm
+        case .fog: return state == .fog
+        }
+    }
 }
 
 enum RareWeatherEvent: String, CaseIterable, Identifiable {
@@ -606,9 +626,13 @@ final class WeatherController: ObservableObject {
     @Published private(set) var isPaused = false
     @Published private(set) var activeEvent: RareWeatherEvent?
     @Published private(set) var modifier: WeatherModifier = .none
+    /// 0...1 visibility per effect, faded with the same transition as the lighting.
+    private(set) var effectWeights: [WeatherEffect: Float] = [:]
+    let visuals = WeatherVisuals()
 
     private(set) var isSessionActive = false
     private var transitionFrom: WeatherModifier = .none
+    private var weightsFrom: [WeatherEffect: Float] = [:]
     private var transitionElapsed: TimeInterval = transitionDuration
     private var spellRemaining: TimeInterval = 0
     private var eventRemaining: TimeInterval = 0
@@ -627,6 +651,7 @@ final class WeatherController: ObservableObject {
     func endSession() {
         isSessionActive = false
         lighting?.applyWeather(.none); lighting = nil
+        visuals.removeAll(); effectWeights = [:]; weightsFrom = [:]
         mode = .manual(.clear); state = .clear; enabledEffects = Set(WeatherEffect.allCases)
         rareEventsEnabled = true; isPaused = false; activeEvent = nil; modifier = .none
         transitionFrom = .none; transitionElapsed = Self.transitionDuration; spellRemaining = 0; eventRemaining = 0
@@ -657,6 +682,14 @@ final class WeatherController: ObservableObject {
     func setPaused(_ paused: Bool) {
         guard isSessionActive else { return }
         isPaused = paused
+        visuals.setPaused(paused)
+    }
+
+    /// The scene's world anchor; nil on Clear. Effects reload lazily for the new anchor.
+    func attach(to anchor: AnchorEntity?) {
+        guard isSessionActive else { return }
+        visuals.attach(to: anchor, paused: isPaused)
+        visuals.apply(effectWeights, paused: isPaused)
     }
 
     /// Called every frame by the existing SceneEvents.Update subscription.
@@ -710,8 +743,15 @@ final class WeatherController: ObservableObject {
 
     private func endEvent() { activeEvent = nil; eventRemaining = 0 }
 
+    /// Target visibility per effect, honouring the state and toggles.
+    var targetWeights: [WeatherEffect: Float] {
+        Dictionary(uniqueKeysWithValues: WeatherEffect.allCases.map {
+            ($0, $0.isShown(in: state) && enabledEffects.contains($0) ? Float(1) : 0)
+        })
+    }
+
     private func beginTransition() {
-        transitionFrom = modifier; transitionElapsed = 0
+        transitionFrom = modifier; weightsFrom = effectWeights; transitionElapsed = 0
         publishModifier()
     }
 
@@ -719,6 +759,12 @@ final class WeatherController: ObservableObject {
         let t = Float(transitionElapsed / Self.transitionDuration)
         modifier = transitionFrom.interpolated(to: targetModifier, fraction: t)
         lighting?.applyWeather(modifier)
+        let target = targetWeights
+        effectWeights = Dictionary(uniqueKeysWithValues: WeatherEffect.allCases.map { effect in
+            let from = weightsFrom[effect] ?? 0, to = target[effect] ?? 0
+            return (effect, from + (to - from) * min(1, max(0, t)))
+        })
+        visuals.apply(effectWeights, paused: isPaused)
     }
 
     private func nextAutoState() -> WeatherState {
@@ -733,6 +779,109 @@ final class WeatherController: ObservableObject {
 
     private func nextSpell() -> TimeInterval {
         Self.autoSpell.lowerBound + random() * (Self.autoSpell.upperBound - Self.autoSpell.lowerBound)
+    }
+}
+
+/// Owns the weather effect entities: one lazily loaded clone per effect, parented to the world anchor.
+/// Never selectable, no collision, not registered with WorldManager, so never saved.
+@MainActor
+final class WeatherVisuals {
+    static let subdirectory = "Weather USDZ"
+    /// Effects are authored over a 1 m footprint; scale to the placed content within these limits.
+    static let scaleRange: ClosedRange<Float> = 0.5...3
+    private weak var anchor: AnchorEntity?
+    private var root: Entity?
+    private var entities: [WeatherEffect: Entity] = [:]
+    private var controllers: [WeatherEffect: [AnimationPlaybackController]] = [:]
+    private var loading: Set<WeatherEffect> = []
+    private var templates: [WeatherEffect: Entity] = [:] // Session cache: reload is not needed after Clear.
+    private var lastWeights: [WeatherEffect: Float] = [:]
+    private var paused = false
+    private let bundle: Bundle
+    var loadedEffects: Set<WeatherEffect> { Set(entities.keys) }
+
+    init(bundle: Bundle = .main) { self.bundle = bundle }
+
+    func url(for effect: WeatherEffect) -> URL? {
+        effect.assetName.flatMap { bundle.url(forResource: $0, withExtension: "usdz", subdirectory: Self.subdirectory) }
+    }
+
+    func attach(to anchor: AnchorEntity?, paused: Bool) {
+        guard anchor !== self.anchor else { return }
+        detach()
+        self.anchor = anchor; self.paused = paused
+        guard let anchor else { return }
+        let root = Entity(); root.name = "weather-effects"
+        root.components.set(NonSelectableComponent())
+        anchor.addChild(root); self.root = root
+    }
+
+    func apply(_ weights: [WeatherEffect: Float], paused: Bool) {
+        self.paused = paused; lastWeights = weights
+        guard let root else { return }
+        for (effect, weight) in weights {
+            if weight > 0.01, entities[effect] == nil { load(effect) }
+            guard let entity = entities[effect] else { continue }
+            let visible = weight > 0.01
+            if visible && !entity.isEnabled { fit(root) }
+            entity.isEnabled = visible
+            entity.components.set(OpacityComponent(opacity: min(1, max(0, weight))))
+        }
+        setPaused(paused)
+    }
+
+    func setPaused(_ value: Bool) {
+        paused = value
+        for list in controllers.values { for c in list where c.isPaused != value { value ? c.pause() : c.resume() } }
+    }
+
+    func removeAll() { detach(); templates.removeAll(); lastWeights = [:] }
+
+    private func detach() {
+        for list in controllers.values { list.forEach { $0.stop() } }
+        controllers.removeAll(); entities.removeAll(); loading.removeAll()
+        root?.removeFromParent(); root = nil; anchor = nil
+    }
+
+    private func load(_ effect: WeatherEffect) {
+        guard !loading.contains(effect) else { return }
+        if let template = templates[effect] { install(effect, template: template); return }
+        guard let url = url(for: effect) else { return }
+        loading.insert(effect)
+        Task { @MainActor [weak self] in
+            let template = try? await Entity(contentsOf: url)
+            guard let self, self.loading.remove(effect) != nil, let template else { return }
+            self.templates[effect] = template
+            self.install(effect, template: template)
+        }
+    }
+
+    private func install(_ effect: WeatherEffect, template: Entity) {
+        guard let root, entities[effect] == nil else { return }
+        let entity = template.clone(recursive: true)
+        entity.name = "weather-\(effect.rawValue)"
+        entity.components.set(NonSelectableComponent())
+        entity.isEnabled = false
+        root.addChild(entity); entities[effect] = entity
+        // Each clip is authored as a seamless loop.
+        controllers[effect] = entity.availableAnimations.map { entity.playAnimation($0.repeat()) }
+        apply(lastWeights, paused: paused)
+    }
+
+    /// Centre the 1 m footprint on the placed content and scale to cover it.
+    private func fit(_ root: Entity) {
+        guard let anchor else { return }
+        var box: BoundingBox?
+        for child in anchor.children where child !== root {
+            let b = child.visualBounds(relativeTo: anchor)
+            guard b.extents.x.isFinite, b.extents.x > 0 else { continue }
+            box = box.map { $0.union(b) } ?? b
+        }
+        guard let box else { root.transform = .identity; return }
+        let span = max(box.extents.x, box.extents.z)
+        let scale = min(Self.scaleRange.upperBound, max(Self.scaleRange.lowerBound, span))
+        root.transform = Transform(scale: SIMD3(repeating: scale), rotation: simd_quatf(),
+                                   translation: [box.center.x, box.min.y, box.center.z])
     }
 }
 
