@@ -568,6 +568,15 @@ enum WeatherEffect: String, CaseIterable, Identifiable {
         case .stormClouds, .lightning: return nil // Phase 3
         }
     }
+    /// Full-strength opacity. The USD material alpha did not survive on iPhone (fog read as solid slabs),
+    /// so translucency comes from OpacityComponent.
+    var maxOpacity: Float {
+        switch self {
+        case .fog: return 0.5
+        case .rain: return 0.8
+        default: return 1
+        }
+    }
     /// States in which this effect is shown (before toggles).
     func isShown(in state: WeatherState) -> Bool {
         switch self {
@@ -825,7 +834,7 @@ final class WeatherVisuals {
             let visible = weight > 0.01
             if visible && !entity.isEnabled { fit(root) }
             entity.isEnabled = visible
-            entity.components.set(OpacityComponent(opacity: min(1, max(0, weight))))
+            entity.components.set(OpacityComponent(opacity: min(1, max(0, weight)) * effect.maxOpacity))
         }
         setPaused(paused)
     }

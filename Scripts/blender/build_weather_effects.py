@@ -146,7 +146,7 @@ def rain():
     random.seed(1)
     ps = [{"rest": (x, y, 1.0), "phase": random.random()} for x, y, _ in area(90, 0, 0)]
     def mesh(i, p):
-        bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=0.004, depth=0.045)
+        bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=0.0035, depth=0.02)
         return bpy.context.active_object
     build("weather_rain", "fall", 24, ps, mesh, lambda: material("RainDrop", (0.55, 0.78, 1.0), alpha=0.8),
           falling(0.9, 24))
@@ -183,16 +183,18 @@ def clouds():
     build("weather_cloud", "drift", 1440, ps, mesh, lambda: material("Cloud", (0.97, 0.97, 1.0)), orbit("r", turns=1))
 
 
-# --- Fog: 10 flat translucent patches hugging the ground, drifting, 30 s loop ----------------------
+# --- Fog: 60 small soft low-poly puffs hugging the ground, drifting, 30 s loop ---------------------
+# v2 (after iPhone review): the first version's 10 large flat discs read as solid grey slabs once scaled.
 def fog():
     random.seed(4)
-    ps = [{"rest": (x, y, z), "phase": random.random(), "r": random.uniform(.05, .15), "frames": 720}
-          for x, y, z in area(10, 0.015, 0.05, extent=0.4)]
+    ps = [{"rest": (x, y, z), "phase": random.random(), "r": random.uniform(.02, .06), "frames": 720,
+           "size": random.uniform(.025, .045)} for x, y, z in area(60, 0.01, 0.03, extent=0.48)]
     def mesh(i, p):
-        bpy.ops.mesh.primitive_cylinder_add(vertices=10, radius=random.uniform(.14, .22), depth=0.02)
-        return bpy.context.active_object
-    build("weather_fog", "drift", 720, ps, mesh, lambda: material("Fog", (0.9, 0.93, 0.96), alpha=0.35),
-          orbit("r", turns=1, bob=0.005))
+        bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=p["size"])
+        obj = bpy.context.active_object; obj.scale = (1.4, 1.0, 0.45)
+        return obj
+    build("weather_fog", "drift", 720, ps, mesh, lambda: material("Fog", (0.93, 0.95, 0.98), alpha=0.4),
+          orbit("r", turns=1, bob=0.004))
 
 
 if __name__ == "__main__":
