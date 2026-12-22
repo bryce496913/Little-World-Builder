@@ -197,3 +197,34 @@ Storm clouds have a zero seam and full skinning. Both previews were checked by e
 3. Turn Lightning off: strikes stop. Turn Storm Clouds off: clouds fade out and the dimming lifts.
 4. Pause Weather mid-storm: no frozen flash, and no strikes while paused.
 5. Leave Storm or leave the builder: no leftover bolt. Bolts can't be selected and don't block placing.
+
+## Phase 4 implementation notes
+
+**Blender** (same script; e.g. `python Scripts/blender/build_weather_effects.py tornado .`):
+
+| Asset | Clip | Content |
+| --- | --- | --- |
+| `weather_rainbow` | none (static) | Six-band toy arc, 0.55 m radius, standing across the island |
+| `weather_aurora` | `weather_aurora_shimmer`, 12 s loop | Three curtains of 36 thin tapered rays at about 1.15–1.45 m. Ray heights undulate along each curtain, and a sway wave travels along it |
+| `weather_tornado` | `weather_tornado_spin`, 1.5 s loop | Funnel of 12 lumpy grey rings, narrow at the ground, writhing |
+
+Loops have zero seams and full skinning. The aurora's first version read as boxy panels and was redone as
+tapered rays before delivery. All three were previewed by eye.
+
+**App:**
+- Each event fades in over 3 s and out over its last 3 s. Durations: rainbow 45 s, northern lights 90 s,
+  tornado 20 s.
+- The rainbow and the northern lights are drawn unlit and translucent, so they glow in any lighting:
+  - rainbow: 0.75 opacity, keeping each band's colour;
+  - northern lights: 0.35 opacity, aurora green; overlapping rays brighten.
+- The tornado keeps its shaded material and wanders on a 0.25 m circle around the island while its clip spins.
+- Pause Weather holds the event, its fade and its animation. Turning Rare Events off ends the event at once.
+- Debug **Preview Event** shows any event immediately, for testing. Tornado spinning nearby props in place is Phase 5.
+
+### iPhone checks (Phase 4)
+1. Debug → Preview Event → Rainbow: the arc fades in over the island, stays, then fades out after about 45 s.
+2. Night lighting → Preview Northern Lights: green glowing rays sway high above the island.
+3. Storm → Preview Tornado: a grey funnel spins and slowly circles the island, then fades.
+4. Pause Weather during an event: it holds. Rare Events off: it ends. Events can't be selected and don't block placing.
+5. Natural rolls: with Auto on for a while, events should appear only rarely, and only where they fit
+   (rainbow after rain in daytime, northern lights at night, tornado in a storm).

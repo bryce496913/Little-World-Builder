@@ -233,6 +233,89 @@ def lightning_bolt():
     print("exported weather_lightning_bolt")
 
 
+# --- Rainbow (rare event): static toy arc of 6 flat bands, 0.5 m radius, standing across the island ------------
+def rainbow():
+    scene = reset()
+    colours = ((0.93, 0.26, 0.26), (0.98, 0.58, 0.2), (0.98, 0.88, 0.3), (0.36, 0.78, 0.36), (0.3, 0.55, 0.95), (0.6, 0.38, 0.85))
+    band, outer, segments, depth = 0.028, 0.55, 24, 0.012
+    obj_parts = []
+    for b, rgb in enumerate(colours):
+        r1, r0 = outer - b * band, outer - (b + 1) * band
+        verts, faces = [], []
+        for i in range(segments + 1):
+            a = math.pi * i / segments
+            for r in (r0, r1):
+                for y in (-depth, depth):
+                    verts.append((r * math.cos(a), y, r * math.sin(a)))
+        for i in range(segments):
+            q = [i * 4 + k for k in range(4)]; n = [(i + 1) * 4 + k for k in range(4)]
+            # inner, outer, front, back faces of the band segment (r0y-,r0y+,r1y-,r1y+)
+            faces += [(q[0], n[0], n[1], q[1]), (q[2], q[3], n[3], n[2]), (q[0], q[2], n[2], n[0]), (q[1], n[1], n[3], q[3])]
+        mesh = bpy.data.meshes.new(f"band{b}"); mesh.from_pydata(verts, [], faces)
+        o = bpy.data.objects.new(f"band{b}", mesh); scene.collection.objects.link(o)
+        o.data.materials.append(material(f"Rainbow{b}", rgb)); obj_parts.append(o)
+    for o in obj_parts: o.select_set(True)
+    bpy.context.view_layer.objects.active = obj_parts[0]; bpy.ops.object.join()
+    bpy.context.active_object.name = "weather_rainbow"
+    _export_static("weather_rainbow")
+
+
+def _export_static(asset_id):
+    out = OUT / asset_id; out.mkdir(parents=True, exist_ok=True)
+    bpy.ops.wm.save_as_mainfile(filepath=str(out / f"{asset_id}.blend"))
+    bpy.ops.wm.usd_export(filepath=str(out / f"{asset_id}.usdz"), export_animation=False, export_materials=True,
+        generate_preview_surface=True, export_normals=True, root_prim_path="/" + asset_id, convert_orientation=True,
+        export_global_forward_selection="NEGATIVE_Z", export_global_up_selection="Y")
+    print("exported", asset_id)
+
+
+# --- Northern lights (rare event): 3 tall wavy curtains high in the sky (~1.15-1.45 m), 12 s loop ----------------
+# Each curtain is a strip of 16 panels; each panel's bone sways sideways with a phase that travels along the strip.
+def aurora():
+    # v2: thin overlapping streaks whose heights and tops undulate along each curtain, so the unlit translucent
+    # overlap reads as glowing rays rather than boxes.
+    random.seed(6)
+    ps = []
+    for c, (y0, z0, h) in enumerate(((-0.25, 1.2, 0.22), (0.0, 1.28, 0.28), (0.25, 1.18, 0.2))):
+        for k in range(36):
+            x = -0.62 + k * 0.035
+            wave = 0.6 + 0.4 * math.sin(k * 0.45 + c * 1.7)
+            ps.append({"rest": (x, y0 + 0.06 * math.sin(k * 0.3 + c), z0 + 0.03 * math.sin(k * 0.5 + c)),
+                       "phase": (k / 36 + c / 3) % 1, "frames": 288,
+                       "h": h * wave * random.uniform(0.75, 1.15), "w": random.uniform(0.02, 0.045), "amp": 0.05})
+    def mesh(i, p):
+        bpy.ops.mesh.primitive_plane_add(size=1)
+        obj = bpy.context.active_object
+        for v in obj.data.vertices:  # taper toward the top: rays, not slabs
+            if v.co.y > 0: v.co.x *= 0.35
+        obj.rotation_euler = (math.pi / 2, 0, 0); obj.scale = (p["w"], p["h"], 1)
+        return obj
+    def keys(pb, i, p):
+        steps = 12
+        for s_ in range(steps + 1):
+            t = s_ / steps; a = 2 * math.pi * (t + p["phase"])
+            key(pb, round(t * p["frames"]), (0, p["amp"] * math.sin(a), 0.02 * math.sin(2 * a)), 1)
+    build("weather_aurora", "shimmer", 288, ps, mesh, lambda: material("Aurora", (0.3, 1.0, 0.6), alpha=0.5), keys)
+
+
+# --- Tornado (rare event): toy funnel of 12 lumpy rings, narrow at the ground, writhing on a 1.5 s loop ----------
+def tornado():
+    random.seed(7)
+    ps = []
+    for k in range(12):
+        z = 0.02 + k * 0.05
+        ps.append({"rest": (0, 0, z), "phase": -k * 0.07, "r": 0.006 + k * 0.0025, "frames": 36,
+                   "ring": 0.015 + (k / 11) ** 1.6 * 0.11})
+    def mesh(i, p):
+        bpy.ops.mesh.primitive_torus_add(major_segments=10, minor_segments=5, major_radius=p["ring"],
+                                         minor_radius=0.012 + p["ring"] * 0.18)
+        obj = bpy.context.active_object
+        for v in obj.data.vertices: v.co *= random.uniform(0.85, 1.15)
+        return obj
+    build("weather_tornado", "spin", 36, ps, mesh, lambda: material("Tornado", (0.55, 0.52, 0.5), alpha=0.8),
+          orbit("r", turns=1))
+
+
 # --- Fog v3: a low mist bank, densest at the ground and thinning upward (reference from Bryce) ---------
 # 3 bands of wide, very flat overlapping puffs: many low, fewer mid, few high. The app renders them unlit white
 # at low opacity, so overlap (not shading) builds density near the ground. 30 s drift loop.
@@ -268,5 +351,5 @@ def fog():
 
 if __name__ == "__main__":
     only = sys.argv[-2] if len(sys.argv) > 2 and not sys.argv[-2].endswith(".py") else None
-    for build_one in (rain, snow, clouds, fog, storm_clouds, lightning_bolt):
+    for build_one in (rain, snow, clouds, fog, storm_clouds, lightning_bolt, rainbow, aurora, tornado):
         if only in (None, build_one.__name__): build_one()

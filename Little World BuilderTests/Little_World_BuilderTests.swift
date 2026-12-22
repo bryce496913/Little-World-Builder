@@ -679,8 +679,10 @@ final class Little_World_BuilderTests: XCTestCase {
             XCTAssertEqual(Array(data.prefix(2)), [0x50, 0x4B], "\(name) must be a real USDZ (zip), not an LFS pointer")
         }
         XCTAssertEqual(Set(WeatherEffect.allCases.compactMap(\.assetName)), ["weather_rain", "weather_snow", "weather_cloud", "weather_fog", "weather_storm_cloud"])
-        let bolt = try Data(contentsOf: root.appendingPathComponent("Weather USDZ/\(WeatherVisuals.boltAssetName).usdz"))
-        XCTAssertEqual(Array(bolt.prefix(2)), [0x50, 0x4B])
+        for name in [WeatherVisuals.boltAssetName] + RareWeatherEvent.allCases.map(\.assetName) {
+            let data = try Data(contentsOf: root.appendingPathComponent("Weather USDZ/\(name).usdz"))
+            XCTAssertEqual(Array(data.prefix(2)), [0x50, 0x4B], name)
+        }
     }
 
     @MainActor
@@ -712,6 +714,28 @@ final class Little_World_BuilderTests: XCTestCase {
         weather.setPaused(false); weather.setMode(.manual(.clear)); let after = weather.strikeCount
         for _ in 0..<40 { weather.tick(0.5) }
         XCTAssertEqual(weather.strikeCount, after); XCTAssertFalse(weather.visuals.isBoltVisible)
+    }
+
+    @MainActor
+    func testRareEventsFadeInAndOutAndPauseHolds() {
+        let (weather, _) = weatherSession()
+        weather.previewEvent(.rainbow)
+        XCTAssertEqual(weather.eventWeight, 0)
+        weather.tick(0.5); weather.tick(0.5); weather.tick(0.5)
+        XCTAssertEqual(weather.eventWeight, 0.5, accuracy: 0.0001)
+        for _ in 0..<6 { weather.tick(0.5) }
+        XCTAssertEqual(weather.eventWeight, 1)
+        weather.setPaused(true); for _ in 0..<200 { weather.tick(0.5) }
+        XCTAssertEqual(weather.activeEvent, .rainbow)
+        weather.setPaused(false)
+        for _ in 0..<(Int((RareWeatherEvent.rainbow.duration - 4.5 - 1.5) / 0.5)) { weather.tick(0.5) }
+        XCTAssertEqual(weather.eventWeight, 0.5, accuracy: 0.0001) // 1.5 s left of the 3 s fade-out.
+        for _ in 0..<4 { weather.tick(0.5) }
+        XCTAssertNil(weather.activeEvent); XCTAssertEqual(weather.eventWeight, 0)
+        XCTAssertNil(weather.visuals.visibleEvent)
+        weather.previewEvent(.tornado); weather.setRareEventsEnabled(false)
+        XCTAssertNil(weather.activeEvent)
+        XCTAssertEqual(Set(RareWeatherEvent.allCases.map(\.assetName)), ["weather_rainbow", "weather_aurora", "weather_tornado"])
     }
 
     @MainActor
