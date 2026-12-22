@@ -146,7 +146,7 @@ def rain():
     random.seed(1)
     ps = [{"rest": (x, y, 1.0), "phase": random.random()} for x, y, _ in area(90, 0, 0)]
     def mesh(i, p):
-        bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=0.004, depth=0.045)
+        bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=0.0035, depth=0.02)
         return bpy.context.active_object
     build("weather_rain", "fall", 24, ps, mesh, lambda: material("RainDrop", (0.55, 0.78, 1.0), alpha=0.8),
           falling(0.9, 24))
@@ -183,16 +183,37 @@ def clouds():
     build("weather_cloud", "drift", 1440, ps, mesh, lambda: material("Cloud", (0.97, 0.97, 1.0)), orbit("r", turns=1))
 
 
-# --- Fog: 10 flat translucent patches hugging the ground, drifting, 30 s loop ----------------------
+# --- Fog v3: a low mist bank, densest at the ground and thinning upward (reference from Bryce) ---------
+# 3 bands of wide, very flat overlapping puffs: many low, fewer mid, few high. The app renders them unlit white
+# at low opacity, so overlap (not shading) builds density near the ground. 30 s drift loop.
 def fog():
     random.seed(4)
-    ps = [{"rest": (x, y, z), "phase": random.random(), "r": random.uniform(.05, .15), "frames": 720}
-          for x, y, z in area(10, 0.015, 0.05, extent=0.4)]
+    bands = ((55, 0.004, 0.02, 0.07, 0.12), (35, 0.03, 0.05, 0.06, 0.10), (20, 0.06, 0.09, 0.05, 0.08))
+    ps = []
+    for count, z_lo, z_hi, r_lo, r_hi in bands:
+        for x, y, z in area(count, z_lo, z_hi, extent=0.5):
+            ps.append({"rest": (x, y, z), "phase": random.random(), "r": random.uniform(.02, .05),
+                       "frames": 720, "size": random.uniform(r_lo, r_hi)})
     def mesh(i, p):
-        bpy.ops.mesh.primitive_cylinder_add(vertices=10, radius=random.uniform(.14, .22), depth=0.02)
-        return bpy.context.active_object
-    build("weather_fog", "drift", 720, ps, mesh, lambda: material("Fog", (0.9, 0.93, 0.96), alpha=0.35),
-          orbit("r", turns=1, bob=0.005))
+        # Irregular wisps: 2-4 lumpy lobes of random size/offset, random stretch and turn, jittered vertices.
+        size, lobes = p["size"], []
+        for _ in range(random.randint(2, 4)):
+            r = size * random.uniform(0.45, 0.9)
+            bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=r,
+                location=(random.uniform(-size, size) * 0.8, random.uniform(-size, size) * 0.6, 0))
+            lobe = bpy.context.active_object
+            lobe.scale = (random.uniform(0.8, 1.8), random.uniform(0.6, 1.3), 1)
+            lobe.rotation_euler = (0, 0, random.uniform(0, math.pi))
+            for v in lobe.data.vertices:
+                v.co *= random.uniform(0.75, 1.25)
+            lobes.append(lobe)
+        for o in lobes: o.select_set(True)
+        bpy.context.view_layer.objects.active = lobes[0]; bpy.ops.object.join()
+        obj = bpy.context.active_object
+        obj.scale = (1, 1, random.uniform(0.18, 0.32)); obj.rotation_euler = (0, 0, random.uniform(0, 2 * math.pi))
+        return obj
+    build("weather_fog", "drift", 720, ps, mesh, lambda: material("Fog", (1, 1, 1), alpha=0.2),
+          orbit("r", turns=1, bob=0.003))
 
 
 if __name__ == "__main__":
