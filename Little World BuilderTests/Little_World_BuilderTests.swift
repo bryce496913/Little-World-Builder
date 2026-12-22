@@ -678,7 +678,40 @@ final class Little_World_BuilderTests: XCTestCase {
             let data = try Data(contentsOf: url)
             XCTAssertEqual(Array(data.prefix(2)), [0x50, 0x4B], "\(name) must be a real USDZ (zip), not an LFS pointer")
         }
-        XCTAssertEqual(Set(WeatherEffect.allCases.compactMap(\.assetName)), ["weather_rain", "weather_snow", "weather_cloud", "weather_fog"])
+        XCTAssertEqual(Set(WeatherEffect.allCases.compactMap(\.assetName)), ["weather_rain", "weather_snow", "weather_cloud", "weather_fog", "weather_storm_cloud"])
+        let bolt = try Data(contentsOf: root.appendingPathComponent("Weather USDZ/\(WeatherVisuals.boltAssetName).usdz"))
+        XCTAssertEqual(Array(bolt.prefix(2)), [0x50, 0x4B])
+    }
+
+    @MainActor
+    func testStormLightningStrikesFlashesAndRespectsToggleAndPause() {
+        // 0.99: no rare event; next value 0.0 is used for every later roll -> 4 s strike gaps, bolt at a corner.
+        let (weather, lighting) = weatherSession([0.99, 0.0])
+        weather.setMode(.manual(.storm))
+        XCTAssertEqual(weather.targetWeights[.stormClouds], 1); XCTAssertEqual(weather.targetWeights[.rain], 1)
+        XCTAssertEqual(weather.targetWeights[.clouds], 0)
+        for _ in 0..<8 { weather.tick(0.5) } // 4 s: fade completes; lightning eligible from halfway.
+        XCTAssertEqual(weather.strikeCount, 0)
+        for _ in 0..<4 { weather.tick(0.5) } // Countdown starts once lightning passes half weight (t = 2.5 s).
+        XCTAssertEqual(weather.strikeCount, 1)
+        weather.tick(0.01)
+        XCTAssertGreaterThan(weather.lightningFlash, 0)
+        XCTAssertGreaterThan(lighting.weatherModifier.lightScale, WeatherState.storm.modifier.lightScale)
+        XCTAssertTrue(weather.visuals.isBoltVisible)
+        weather.tick(0.4) // Past the 0.35 s flash.
+        XCTAssertEqual(weather.lightningFlash, 0); XCTAssertFalse(weather.visuals.isBoltVisible)
+        XCTAssertEqual(lighting.weatherModifier, WeatherState.storm.modifier)
+        weather.setEffect(.lightning, enabled: false); for _ in 0..<40 { weather.tick(0.5) }
+        XCTAssertEqual(weather.strikeCount, 1)
+        weather.setEffect(.lightning, enabled: true); for _ in 0..<20 { weather.tick(0.5) }
+        XCTAssertGreaterThan(weather.strikeCount, 1)
+        weather.setPaused(true)
+        XCTAssertEqual(weather.lightningFlash, 0); XCTAssertEqual(lighting.weatherModifier, WeatherState.storm.modifier)
+        let held = weather.strikeCount; for _ in 0..<40 { weather.tick(0.5) }
+        XCTAssertEqual(weather.strikeCount, held)
+        weather.setPaused(false); weather.setMode(.manual(.clear)); let after = weather.strikeCount
+        for _ in 0..<40 { weather.tick(0.5) }
+        XCTAssertEqual(weather.strikeCount, after); XCTAssertFalse(weather.visuals.isBoltVisible)
     }
 
     @MainActor

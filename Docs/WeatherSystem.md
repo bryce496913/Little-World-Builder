@@ -166,3 +166,34 @@ rain materials, and the look and scale in AR.
   with an unlit white material at 0.16 opacity, so overlap builds density near the ground with no grey shading.
 - **Fog v4:** puffs are no longer circles. Each wisp is 2–4 lumpy lobes with random size, offset and stretch, jittered vertices, a random flatness and a random turn.
 - **Fog v4:** approved on iPhone. **Rain** opacity lowered from 0.8 to 0.45 at Bryce's request.
+
+## Phase 3 implementation notes
+
+**Blender** (same script; `python Scripts/blender/build_weather_effects.py storm_clouds .` builds one effect):
+
+| Asset | Clip | Content |
+| --- | --- | --- |
+| `weather_storm_cloud` | `weather_storm_cloud_drift`, 90 s loop | 9 big, dark slate-grey, lumpy low-poly clouds at about 0.8–0.9 m, in two slowly circling rings |
+| `weather_lightning_bolt` | none (static) | Toy zigzag bolt, 0.85 m tall, tip at the origin, glowing pale yellow |
+
+Storm clouds have a zero seam and full skinning. Both previews were checked by eye.
+
+**App:**
+- **Storm** shows rain + storm clouds; white clouds are not shown during a storm.
+- **Strikes:** once the Lightning layer is more than half faded in, strikes come every 4–12 s at random.
+- **Flash:** each strike is a 0.35 s toy double flicker (bright, dip, bright, fade). It adds up to ×1.2 to the light
+  scale and +0.8 to the environment intensity on top of the storm look.
+- **Bolt:** one reused bolt entity appears at a random spot and turn within the footprint for the flash, then hides.
+  It loads in advance once Storm starts.
+- **Lightning toggle off** stops strikes and ends any flash in progress. **Pause Weather** ends the flash, so the
+  scene is never held bright, and holds the strike countdown. Leaving Storm ends everything.
+- **Under Default lighting** the bolt still shows, but there is no scene flash, because there's no light profile to
+  brighten. This is the same rule as dimming.
+
+### iPhone checks (Phase 3)
+1. Lighting Day or Night, choose Storm. Dark storm clouds and rain fade in over about 4 s, and white clouds don't
+   appear.
+2. Within about 12 s, a bolt appears with a flicker flash, then disappears. Strikes repeat at varied spots.
+3. Turn Lightning off: strikes stop. Turn Storm Clouds off: clouds fade out and the dimming lifts.
+4. Pause Weather mid-storm: no frozen flash, and no strikes while paused.
+5. Leave Storm or leave the builder: no leftover bolt. Bolts can't be selected and don't block placing.
