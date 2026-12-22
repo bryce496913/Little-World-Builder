@@ -573,7 +573,7 @@ enum WeatherEffect: String, CaseIterable, Identifiable {
     var maxOpacity: Float {
         switch self {
         case .fog: return 1 // Per-puff translucency comes from the mist material below.
-        case .rain: return 0.8
+        case .rain: return 0.45 // More see-through after iPhone review (was 0.8).
         default: return 1
         }
     }
