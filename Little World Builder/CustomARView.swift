@@ -849,7 +849,9 @@ final class EnvironmentalMaterialController {
             update(record)
 #if DEBUG
             if architecturalObservations[id] != nil {
-                architecturalObservations[id]?.automaticPreviewApplied = candidateEnabled(architecturalObservations[id]?.assetID ?? "") && levels != nil && record.slots.contains { $0.architectural }
+                // Read first: the optional-chain write below needs exclusive access to the dictionary.
+                let applied = candidateEnabled(architecturalObservations[id]?.assetID ?? "") && levels != nil && record.slots.contains { $0.architectural }
+                architecturalObservations[id]?.automaticPreviewApplied = applied
             }
             if levels == nil {
                 record.slots.removeAll { $0.configuration == nil }
