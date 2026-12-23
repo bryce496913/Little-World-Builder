@@ -600,6 +600,15 @@ enum RareWeatherEvent: String, CaseIterable, Identifiable {
         case .tornado: return 20
         }
     }
+    var assetName: String {
+        switch self {
+        case .rainbow: return "weather_rainbow"
+        case .northernLights: return "weather_aurora"
+        case .tornado: return "weather_tornado"
+        }
+    }
+    /// Seconds to fade in at the start and out at the end.
+    static let fade: TimeInterval = 3
     func isEligible(from previous: WeatherState, to next: WeatherState, isNight: Bool) -> Bool {
         switch self {
         case .rainbow: return !isNight && [.rain, .storm].contains(previous) && [.clear, .cloudy].contains(next)
@@ -654,6 +663,14 @@ final class WeatherController: ObservableObject {
     private var transitionElapsed: TimeInterval = transitionDuration
     private var spellRemaining: TimeInterval = 0
     private var eventRemaining: TimeInterval = 0
+    private(set) var eventElapsed: TimeInterval = 0
+    /// 0...1 visibility of the active rare event (fades in and out over `RareWeatherEvent.fade`).
+    var eventWeight: Float {
+        guard let activeEvent else { return 0 }
+        let fade = RareWeatherEvent.fade
+        let w = min(1, eventElapsed / fade, max(0, eventRemaining) / fade)
+        return Float(max(0, w)) * (activeEvent.duration > 0 ? 1 : 0)
+    }
     private let random: () -> Double
     private weak var lighting: SceneLightingController?
 
@@ -673,7 +690,7 @@ final class WeatherController: ObservableObject {
         lightningFlash = 0; strikeCount = 0; lightningRemaining = 0; flashElapsed = nil
         mode = .manual(.clear); state = .clear; enabledEffects = Set(WeatherEffect.allCases)
         rareEventsEnabled = true; isPaused = false; activeEvent = nil; modifier = .none
-        transitionFrom = .none; transitionElapsed = Self.transitionDuration; spellRemaining = 0; eventRemaining = 0
+        transitionFrom = .none; transitionElapsed = Self.transitionDuration; spellRemaining = 0; eventRemaining = 0; eventElapsed = 0
     }
 
     func setMode(_ newMode: Mode) {
@@ -723,8 +740,8 @@ final class WeatherController: ObservableObject {
         }
         tickLightning(dt)
         if activeEvent != nil {
-            eventRemaining -= dt
-            if eventRemaining <= 0 { endEvent() }
+            eventRemaining -= dt; eventElapsed += dt
+            if eventRemaining <= 0 { endEvent() } else { publishEvent() }
         }
         if mode == .automatic {
             spellRemaining -= dt
@@ -735,7 +752,7 @@ final class WeatherController: ObservableObject {
 #if DEBUG
     func previewEvent(_ event: RareWeatherEvent) {
         guard isSessionActive else { return }
-        activeEvent = event; eventRemaining = event.duration
+        startEvent(event)
     }
 #endif
 
@@ -795,10 +812,20 @@ final class WeatherController: ObservableObject {
         let eligible = RareWeatherEvent.allCases.filter { $0.isEligible(from: previous, to: next, isNight: night) }
         guard !eligible.isEmpty, random() < Self.rareEventChance else { return }
         let index = min(eligible.count - 1, Int(random() * Double(eligible.count)))
-        activeEvent = eligible[index]; eventRemaining = eligible[index].duration
+        startEvent(eligible[index])
     }
 
-    private func endEvent() { activeEvent = nil; eventRemaining = 0 }
+    private func startEvent(_ event: RareWeatherEvent) {
+        activeEvent = event; eventRemaining = event.duration; eventElapsed = 0
+        publishEvent()
+    }
+
+    private func endEvent() {
+        activeEvent = nil; eventRemaining = 0; eventElapsed = 0
+        visuals.setEvent(nil, weight: 0, elapsed: 0)
+    }
+
+    private func publishEvent() { visuals.setEvent(activeEvent, weight: eventWeight, elapsed: eventElapsed) }
 
     /// Target visibility per effect, honouring the state and toggles.
     var targetWeights: [WeatherEffect: Float] {
@@ -890,6 +917,74 @@ final class WeatherVisuals {
         setPaused(paused)
     }
 
+    // MARK: Rare events (one entity per event, loaded lazily, faded by the controller)
+    private var eventEntities: [RareWeatherEvent: Entity] = [:]
+    private var eventTemplates: [RareWeatherEvent: Entity] = [:]
+    private var eventControllers: [RareWeatherEvent: [AnimationPlaybackController]] = [:]
+    private var eventLoading: Set<RareWeatherEvent> = []
+    private(set) var visibleEvent: RareWeatherEvent?
+    /// Tornado wanders on this circle (1 m footprint space) at this angular speed.
+    static let tornadoPath: (radius: Float, radiansPerSecond: Float) = (0.25, 0.35)
+
+    func setEvent(_ event: RareWeatherEvent?, weight: Float, elapsed: TimeInterval) {
+        visibleEvent = weight > 0.01 ? event : nil
+        for (other, entity) in eventEntities where other != event { entity.isEnabled = false }
+        guard let event, let root else { return }
+        guard let entity = eventEntities[event] else { loadEvent(event, in: root); return }
+        if visibleEvent == event && !entity.isEnabled { fit(root) }
+        entity.isEnabled = visibleEvent == event
+        entity.components.set(OpacityComponent(opacity: min(1, max(0, weight))))
+        if event == .tornado {
+            let a = Float(elapsed) * Self.tornadoPath.radiansPerSecond, r = Self.tornadoPath.radius
+            entity.position = [r * cos(a), 0, r * sin(a)]
+        }
+    }
+
+    private func loadEvent(_ event: RareWeatherEvent, in root: Entity) {
+        if let template = eventTemplates[event] { installEvent(event, template: template, in: root); return }
+        guard !eventLoading.contains(event),
+              let url = bundle.url(forResource: event.assetName, withExtension: "usdz", subdirectory: Self.subdirectory) else { return }
+        eventLoading.insert(event)
+        Task { @MainActor [weak self] in
+            let template = try? await Entity(contentsOf: url)
+            guard let self, self.eventLoading.remove(event) != nil, let template, let root = self.root else { return }
+            self.eventTemplates[event] = template; self.installEvent(event, template: template, in: root)
+        }
+    }
+
+    private func installEvent(_ event: RareWeatherEvent, template: Entity, in root: Entity) {
+        guard eventEntities[event] == nil else { return }
+        let entity = template.clone(recursive: true)
+        entity.name = "weather-event-\(event.rawValue)"; entity.components.set(NonSelectableComponent())
+        entity.isEnabled = false
+        switch event {
+        case .rainbow: Self.applyGlow(to: entity, opacity: 0.4, colour: nil) // keeps each band's colour; soft after review
+        // v3: each ray blends authored colours (lime/green -> teal/indigo -> magenta/violet/rose); keep them all.
+        case .northernLights: Self.applyGlow(to: entity, opacity: 0.38, colour: nil)
+        case .tornado: break
+        }
+        root.addChild(entity); eventEntities[event] = entity
+        eventControllers[event] = entity.availableAnimations.map { entity.playAnimation($0.repeat()) }
+        for c in eventControllers[event] ?? [] where paused { c.pause() }
+    }
+
+    /// Unlit, translucent version of each material: glows in any lighting, overlap brightens.
+    static func applyGlow(to entity: Entity, opacity: Float, colour: UIColor?) {
+        var stack: [Entity] = [entity]
+        while let next = stack.popLast() {
+            if var model = next.components[ModelComponent.self] {
+                model.materials = model.materials.map { material in
+                    let tint = colour ?? (material as? PhysicallyBasedMaterial)?.baseColor.tint ?? .white
+                    var glow = UnlitMaterial(color: tint)
+                    glow.blending = .transparent(opacity: .init(floatLiteral: opacity))
+                    return glow
+                }
+                next.components.set(model)
+            }
+            stack.append(contentsOf: next.children)
+        }
+    }
+
     // MARK: Lightning bolt (one reused entity, shown only during a strike)
     static let boltAssetName = "weather_lightning_bolt"
     private var bolt: Entity?
@@ -933,14 +1028,17 @@ final class WeatherVisuals {
     func setPaused(_ value: Bool) {
         paused = value
         for list in controllers.values { for c in list where c.isPaused != value { value ? c.pause() : c.resume() } }
+        for list in eventControllers.values { for c in list where c.isPaused != value { value ? c.pause() : c.resume() } }
     }
 
-    func removeAll() { detach(); templates.removeAll(); boltTemplate = nil; lastWeights = [:] }
+    func removeAll() { detach(); templates.removeAll(); boltTemplate = nil; eventTemplates.removeAll(); lastWeights = [:] }
 
     private func detach() {
         for list in controllers.values { list.forEach { $0.stop() } }
         controllers.removeAll(); entities.removeAll(); loading.removeAll()
         bolt = nil; boltLoading = false; isBoltVisible = false
+        for list in eventControllers.values { list.forEach { $0.stop() } }
+        eventControllers.removeAll(); eventEntities.removeAll(); eventLoading.removeAll(); visibleEvent = nil
         root?.removeFromParent(); root = nil; anchor = nil
     }
 
