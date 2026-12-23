@@ -9,8 +9,8 @@ final class ScenePersistenceHelper {
     static func makeWorld(from worldManager: WorldManager, now: Date = Date()) -> SavedWorld? {
         guard worldManager.buildRoot != nil else { print("World Persistence Warning: no active build root."); return nil }
         let assets = worldManager.placedAssets.values.compactMap { record -> SavedPlacedAsset? in
-            guard let entity = record.entity else { print("World Persistence Warning: missing entity for \(record.id)"); return nil }
-            let transform = CodableTransform(entity.transform)
+            guard record.entity != nil, let authored = worldManager.persistentTransform(for: record) else { print("World Persistence Warning: missing entity for \(record.id)"); return nil }
+            let transform = CodableTransform(authored)
             guard transform.isFinite else { print("World Persistence Warning: non-finite transform for \(record.id)"); return nil }
 #if DEBUG
             let position = transform.position

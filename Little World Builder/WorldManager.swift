@@ -49,6 +49,14 @@ final class WorldManager: ObservableObject {
     /// Scene-level pause for the current builder session. Survives Clear and Restore, resets when
     /// the builder session begins or ends, and is never saved. Separate from per-instance pause.
     @Published private(set) var sceneAnimationsPaused = false
+    /// Weather may briefly display an object away from its real transform (tornado spin). The authored
+    /// transform is kept here and is what saves use; weather removes it once it restores the object.
+    private(set) var weatherBaselines: [UUID: Transform] = [:]
+    func setWeatherBaseline(_ transform: Transform?, for id: UUID) { weatherBaselines[id] = transform }
+    /// The transform to persist: the authored one, never a temporary weather display.
+    func persistentTransform(for record: PlacedAssetRecord) -> Transform? {
+        weatherBaselines[record.id] ?? record.entity?.transform
+    }
 
     func activate(anchor: AnchorEntity, buildRoot: Entity) { resetActiveWorld(); self.activeAnchor = anchor; self.buildRoot = buildRoot }
     func register(_ entity: ModelEntity, model: Model, instanceID: UUID = UUID(), displayName: String? = nil, category: ModelCategory? = nil) {
@@ -173,6 +181,7 @@ final class WorldManager: ObservableObject {
     func resetActiveWorld() {
         environmentalMaterials.removeAll()
         pendingWorldRestoreID = nil; activeAnchor?.removeFromParent(); activeAnchor=nil; buildRoot=nil; placedAssets.removeAll()
+        weatherBaselines.removeAll()
         for id in Array(animationControllers.keys) { releaseAnimations(for: id) }
         pausedAnimationInstanceIDs.removeAll()
         interactionState = .browse; endHeightSession(); setGridConfiguration(nil)
