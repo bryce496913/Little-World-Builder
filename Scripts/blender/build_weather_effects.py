@@ -1,6 +1,6 @@
 """Build the toy-style Phase 2 weather effects (rain, snow, clouds, fog) as looping skinned USDZ.
 
-Run: python Scripts/blender/build_weather_effects.py <repo root>
+Run: python Scripts/blender/build_weather_effects.py [effect function] <repo root>
 Each effect: one joined mesh, one bone per particle, rigid weights (every vertex 100% to one bone),
 seamless clip, Y-up meters, origin at ground centre. Authored footprint 1 m x 1 m; the app scales it.
 """
@@ -183,6 +183,56 @@ def clouds():
     build("weather_cloud", "drift", 1440, ps, mesh, lambda: material("Cloud", (0.97, 0.97, 1.0)), orbit("r", turns=1))
 
 
+# --- Storm clouds: 9 bigger, darker, lumpier clouds lower down (~0.8-0.9 m) in two rings, 90 s loop ------
+def storm_clouds():
+    random.seed(5)
+    ps = []
+    for i in range(9):
+        ring = 0.18 if i < 3 else 0.42
+        a = i / (3 if i < 3 else 6) * 2 * math.pi + (0 if i < 3 else 0.4)
+        ps.append({"rest": (ring * math.cos(a), ring * math.sin(a), random.uniform(0.8, 0.9)),
+                   "phase": a / (2 * math.pi), "r": ring, "frames": 2160, "size": random.uniform(1.3, 1.7)})
+    def mesh(i, p):
+        lobes = []
+        for _ in range(random.randint(5, 7)):
+            r = random.uniform(.04, .07) * p["size"]
+            bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=r, location=(
+                random.uniform(-.08, .08) * p["size"], random.uniform(-.05, .05) * p["size"], random.uniform(-.015, .02) * p["size"]))
+            lobe = bpy.context.active_object
+            for v in lobe.data.vertices: v.co *= random.uniform(0.85, 1.15)
+            lobes.append(lobe)
+        for o in lobes: o.select_set(True)
+        bpy.context.view_layer.objects.active = lobes[0]; bpy.ops.object.join()
+        obj = bpy.context.active_object; obj.scale = (1, 1, 0.6)
+        return obj
+    build("weather_storm_cloud", "drift", 2160, ps, mesh, lambda: material("StormCloud", (0.38, 0.40, 0.46)),
+          orbit("r", turns=1))
+
+
+# --- Lightning bolt: one static toy zigzag, 0.85 m tall, tip at the origin, glowing pale yellow -------------
+def lightning_bolt():
+    scene = reset()
+    pts = [(0.0, 0.85), (0.11, 0.6), (-0.03, 0.56), (0.09, 0.3), (-0.04, 0.27), (0.03, 0.0)]
+    verts, faces, w, d = [], [], 0.022, 0.01
+    for x, z in pts:  # a flat-ish ribbon with thickness, widest at the top
+        k = 0.4 + 0.6 * z / 0.85
+        verts += [(x - w * k, -d, z), (x + w * k, -d, z), (x + w * k, d, z), (x - w * k, d, z)]
+    for i in range(len(pts) - 1):
+        a, b = i * 4, (i + 1) * 4
+        for j in range(4):
+            faces.append((a + j, a + (j + 1) % 4, b + (j + 1) % 4, b + j))
+    faces += [(0, 1, 2, 3), tuple(range(len(verts) - 4, len(verts)))[::-1]]
+    mesh = bpy.data.meshes.new("weather_lightning_bolt"); mesh.from_pydata(verts, [], faces)
+    obj = bpy.data.objects.new("weather_lightning_bolt", mesh); scene.collection.objects.link(obj)
+    obj.data.materials.append(material("Bolt", (1.0, 0.95, 0.55), emission=4))
+    out = OUT / "weather_lightning_bolt"; out.mkdir(parents=True, exist_ok=True)
+    bpy.ops.wm.save_as_mainfile(filepath=str(out / "weather_lightning_bolt.blend"))
+    bpy.ops.wm.usd_export(filepath=str(out / "weather_lightning_bolt.usdz"), export_animation=False,
+        export_materials=True, generate_preview_surface=True, export_normals=True, root_prim_path="/weather_lightning_bolt",
+        convert_orientation=True, export_global_forward_selection="NEGATIVE_Z", export_global_up_selection="Y")
+    print("exported weather_lightning_bolt")
+
+
 # --- Fog v3: a low mist bank, densest at the ground and thinning upward (reference from Bryce) ---------
 # 3 bands of wide, very flat overlapping puffs: many low, fewer mid, few high. The app renders them unlit white
 # at low opacity, so overlap (not shading) builds density near the ground. 30 s drift loop.
@@ -217,4 +267,6 @@ def fog():
 
 
 if __name__ == "__main__":
-    rain(); snow(); clouds(); fog()
+    only = sys.argv[-2] if len(sys.argv) > 2 and not sys.argv[-2].endswith(".py") else None
+    for build_one in (rain, snow, clouds, fog, storm_clouds, lightning_bolt):
+        if only in (None, build_one.__name__): build_one()

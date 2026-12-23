@@ -565,7 +565,8 @@ enum WeatherEffect: String, CaseIterable, Identifiable {
         case .snow: return "weather_snow"
         case .clouds: return "weather_cloud"
         case .fog: return "weather_fog"
-        case .stormClouds, .lightning: return nil // Phase 3
+        case .stormClouds: return "weather_storm_cloud"
+        case .lightning: return nil // Not a looping layer: WeatherVisuals shows the bolt per strike.
         }
     }
     /// Full-strength opacity. The USD material alpha did not survive on iPhone (fog read as solid slabs),
@@ -627,6 +628,9 @@ final class WeatherController: ObservableObject {
     static let rareEventChance = 0.10
     static let transitionDuration: TimeInterval = 4
     static let autoSpell: ClosedRange<TimeInterval> = 120...300
+    /// Seconds between strikes while Storm and Lightning are fully in.
+    static let lightningGap: ClosedRange<TimeInterval> = 4...12
+    static let flashDuration: TimeInterval = 0.35
 
     @Published private(set) var mode: Mode = .manual(.clear)
     @Published private(set) var state: WeatherState = .clear
@@ -638,6 +642,11 @@ final class WeatherController: ObservableObject {
     /// 0...1 visibility per effect, faded with the same transition as the lighting.
     private(set) var effectWeights: [WeatherEffect: Float] = [:]
     let visuals = WeatherVisuals()
+    /// 0...1 brightness of the current lightning flash (double flicker, then fade).
+    private(set) var lightningFlash: Float = 0
+    private(set) var strikeCount = 0
+    private var lightningRemaining: TimeInterval = 0
+    private var flashElapsed: TimeInterval?
 
     private(set) var isSessionActive = false
     private var transitionFrom: WeatherModifier = .none
@@ -661,6 +670,7 @@ final class WeatherController: ObservableObject {
         isSessionActive = false
         lighting?.applyWeather(.none); lighting = nil
         visuals.removeAll(); effectWeights = [:]; weightsFrom = [:]
+        lightningFlash = 0; strikeCount = 0; lightningRemaining = 0; flashElapsed = nil
         mode = .manual(.clear); state = .clear; enabledEffects = Set(WeatherEffect.allCases)
         rareEventsEnabled = true; isPaused = false; activeEvent = nil; modifier = .none
         transitionFrom = .none; transitionElapsed = Self.transitionDuration; spellRemaining = 0; eventRemaining = 0
@@ -678,6 +688,7 @@ final class WeatherController: ObservableObject {
     func setEffect(_ effect: WeatherEffect, enabled: Bool) {
         guard isSessionActive else { return }
         if enabled { enabledEffects.insert(effect) } else { enabledEffects.remove(effect) }
+        if effect == .lightning, !enabled, flashElapsed != nil { endFlash() }
         beginTransition()
     }
 
@@ -691,6 +702,7 @@ final class WeatherController: ObservableObject {
     func setPaused(_ paused: Bool) {
         guard isSessionActive else { return }
         isPaused = paused
+        if paused, flashElapsed != nil { endFlash() } // Never hold the scene at flash brightness.
         visuals.setPaused(paused)
     }
 
@@ -709,6 +721,7 @@ final class WeatherController: ObservableObject {
             transitionElapsed = min(Self.transitionDuration, transitionElapsed + dt)
             publishModifier()
         }
+        tickLightning(dt)
         if activeEvent != nil {
             eventRemaining -= dt
             if eventRemaining <= 0 { endEvent() }
@@ -732,13 +745,48 @@ final class WeatherController: ObservableObject {
         return state.modifier
     }
 
+    private func tickLightning(_ dt: TimeInterval) {
+        if let elapsed = flashElapsed {
+            let t = elapsed + dt
+            if t >= Self.flashDuration { endFlash() } else {
+                flashElapsed = t
+                // Toy double flicker: bright, dip, bright, fade.
+                lightningFlash = t < 0.06 ? 1 : t < 0.12 ? 0.25 : t < 0.18 ? 0.9 : Float(max(0, 1 - (t - 0.18) / (Self.flashDuration - 0.18)))
+                publishModifier()
+            }
+        }
+        guard state == .storm, enabledEffects.contains(.lightning), (effectWeights[.lightning] ?? 0) > 0.5 else { return }
+        lightningRemaining -= dt
+        if lightningRemaining <= 0 { strike(); lightningRemaining = nextLightningGap() }
+    }
+
+    private func strike() {
+        strikeCount += 1; flashElapsed = 0; lightningFlash = 1
+        // Within the 1 m footprint, kept off the very edge; random turn so repeats look different.
+        let position = SIMD2<Float>(Float(random() * 0.7 - 0.35), Float(random() * 0.7 - 0.35))
+        visuals.showBolt(at: position, yaw: Float(random() * 2 * .pi))
+        publishModifier()
+    }
+
+    private func endFlash() {
+        flashElapsed = nil; lightningFlash = 0
+        visuals.hideBolt()
+        publishModifier()
+    }
+
+    private func nextLightningGap() -> TimeInterval {
+        Self.lightningGap.lowerBound + random() * (Self.lightningGap.upperBound - Self.lightningGap.lowerBound)
+    }
+
     private func change(to next: WeatherState) {
         let previous = state
         guard next != previous else { return }
+        if previous == .storm, flashElapsed != nil { endFlash() }
         state = next
         beginTransition()
         endEvent()
         rollRareEvent(from: previous, to: next)
+        if next == .storm { lightningRemaining = nextLightningGap() }
     }
 
     private func rollRareEvent(from previous: WeatherState, to next: WeatherState) {
@@ -767,7 +815,9 @@ final class WeatherController: ObservableObject {
     private func publishModifier() {
         let t = Float(transitionElapsed / Self.transitionDuration)
         modifier = transitionFrom.interpolated(to: targetModifier, fraction: t)
-        lighting?.applyWeather(modifier)
+        var lit = modifier // The flash brightens on top of the storm look; `modifier` stays the base.
+        lit.lightScale += lightningFlash * 1.2; lit.environmentOffset += lightningFlash * 0.8
+        lighting?.applyWeather(lit)
         let target = targetWeights
         effectWeights = Dictionary(uniqueKeysWithValues: WeatherEffect.allCases.map { effect in
             let from = weightsFrom[effect] ?? 0, to = target[effect] ?? 0
@@ -828,6 +878,7 @@ final class WeatherVisuals {
     func apply(_ weights: [WeatherEffect: Float], paused: Bool) {
         self.paused = paused; lastWeights = weights
         guard let root else { return }
+        if (weights[.lightning] ?? 0) > 0.01 { prepareBolt() } // Ready before the first strike.
         for (effect, weight) in weights {
             if weight > 0.01, entities[effect] == nil { load(effect) }
             guard let entity = entities[effect] else { continue }
@@ -839,16 +890,57 @@ final class WeatherVisuals {
         setPaused(paused)
     }
 
+    // MARK: Lightning bolt (one reused entity, shown only during a strike)
+    static let boltAssetName = "weather_lightning_bolt"
+    private var bolt: Entity?
+    private var boltTemplate: Entity?
+    private var boltLoading = false
+    private(set) var isBoltVisible = false
+
+    func prepareBolt() {
+        guard bolt == nil, let root else { return }
+        if let boltTemplate { installBolt(boltTemplate, in: root); return }
+        guard !boltLoading, let url = bundle.url(forResource: Self.boltAssetName, withExtension: "usdz", subdirectory: Self.subdirectory) else { return }
+        boltLoading = true
+        Task { @MainActor [weak self] in
+            let template = try? await Entity(contentsOf: url)
+            guard let self, self.boltLoading else { return }
+            self.boltLoading = false
+            guard let template, let root = self.root else { return }
+            self.boltTemplate = template; self.installBolt(template, in: root)
+        }
+    }
+
+    private func installBolt(_ template: Entity, in root: Entity) {
+        let entity = template.clone(recursive: true)
+        entity.name = "weather-lightning-bolt"; entity.components.set(NonSelectableComponent())
+        entity.isEnabled = false
+        root.addChild(entity); bolt = entity
+    }
+
+    /// Position is in the 1 m effect footprint (root space, so it follows the fitted scale).
+    func showBolt(at position: SIMD2<Float>, yaw: Float) {
+        isBoltVisible = true
+        prepareBolt()
+        guard let bolt else { return } // Still loading: this strike is flash-only.
+        bolt.transform = Transform(scale: .one, rotation: simd_quatf(angle: yaw, axis: [0, 1, 0]),
+                                   translation: [position.x, 0, position.y])
+        bolt.isEnabled = true
+    }
+
+    func hideBolt() { isBoltVisible = false; bolt?.isEnabled = false }
+
     func setPaused(_ value: Bool) {
         paused = value
         for list in controllers.values { for c in list where c.isPaused != value { value ? c.pause() : c.resume() } }
     }
 
-    func removeAll() { detach(); templates.removeAll(); lastWeights = [:] }
+    func removeAll() { detach(); templates.removeAll(); boltTemplate = nil; lastWeights = [:] }
 
     private func detach() {
         for list in controllers.values { list.forEach { $0.stop() } }
         controllers.removeAll(); entities.removeAll(); loading.removeAll()
+        bolt = nil; boltLoading = false; isBoltVisible = false
         root?.removeFromParent(); root = nil; anchor = nil
     }
 
